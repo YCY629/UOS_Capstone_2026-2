@@ -1,35 +1,78 @@
-"""Prepare shared experiment inputs independently of model modules."""
+"""Prepare shared experiment inputs, then train a synthetic data model.
+
+프로젝트 루트에서:
+  python3.14 main.py --model gaussian_vae              # 전처리 → 학습
+  python3.14 main.py --model gmvae --skip-prepare      # 저장된 전처리 결과로 학습만
+  python3.14 main.py --prepare-only                    # 전처리만 (기존 main.py와 동일)
+"""
 
 import argparse
 import json
 from pathlib import Path
 import joblib
 import numpy as np
+import torch
 from datasets.raw_data import load_raw_data
 from datasets.preprocess import preprocess_data
+from modules.train import MODELS, build_model, load_split, train_model
 
 PROJECT_DIR = Path(__file__).resolve().parent
 
+# 전처리에 쓰는 설정. metadata.json에는 이 값들만 기록
+DATA_KEYS = ["review_path", "product_path", "without_products", "sample_size", "seed", "test_size",
+             "validation_size", "split_strategy", "include_price", "output_dir"]
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--review-path", default="All_Beauty.jsonl")
-    parser.add_argument("--product-path", default="meta_All_Beauty.jsonl")
-    parser.add_argument("--without-products", action="store_true")
-    parser.add_argument("--sample-size", type=int, default=30000)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--test-size", type=float, default=0.2)
-    parser.add_argument("--validation-size", type=float, default=0.1)
-    parser.add_argument("--split-strategy", choices=["random", "group"], default="random")
-    parser.add_argument("--include-price", action="store_true",
-                        help="Include price despite its high missingness")
-    parser.add_argument("--output-dir", default="datasets/data/prepared")
-    args = parser.parse_args()
-    config = vars(args).copy()
-    if args.without_products:
+
+def get_args():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+
+    data = parser.add_argument_group("data")
+    data.add_argument("--review-path", default="All_Beauty.jsonl")
+    data.add_argument("--product-path", default="meta_All_Beauty.jsonl")
+    data.add_argument("--without-products", action="store_true")
+    data.add_argument("--sample-size", type=int, default=30000)
+    data.add_argument("--seed", type=int, default=42)
+    data.add_argument("--test-size", type=float, default=0.2)
+    data.add_argument("--validation-size", type=float, default=0.1)
+    data.add_argument("--split-strategy", choices=["random", "group"], default="random")
+    data.add_argument("--include-price", action="store_true",
+                      help="Include price despite its high missingness")
+    data.add_argument("--output-dir", default="datasets/data/prepared")
+    data.add_argument("--skip-prepare", action="store_true", help="저장된 전처리 결과를 그대로 사용")
+    data.add_argument("--prepare-only", action="store_true", help="전처리만 하고 학습하지 않음")
+
+    model = parser.add_argument_group("model")
+    model.add_argument("--model", choices=sorted(MODELS), default="gaussian_vae")
+    model.add_argument("--num-layers", type=int, default=2)
+    model.add_argument("--d-token", type=int, default=4)
+    model.add_argument("--n-head", type=int, default=1)
+    model.add_argument("--factor", type=int, default=32)
+    model.add_argument("--n-components", type=int, default=50, help="GMVAE 혼합 성분 수")
+
+    train = parser.add_argument_group("train")
+    train.add_argument("--epochs", type=int, default=100)
+    train.add_argument("--batch-size", type=int, default=512)
+    train.add_argument("--lr", type=float, default=1e-3)
+    train.add_argument("--beta", type=float, default=1.0, help="KL 가중치")
+    train.add_argument("--warmup", type=int, default=10, help="β를 0에서 beta까지 키우는 epoch 수")
+    train.add_argument("--patience", type=int, default=10)
+    train.add_argument("--device", default="cpu")
+    train.add_argument("--checkpoint-dir", default="datasets/data/checkpoints")
+    return parser.parse_args()
+
+
+def resolve(path):
+    path = Path(path)
+    return path if path.is_absolute() else PROJECT_DIR / path
+
+
+def prepare_data(config, output):
+    """원본 표본 추출·상품 결합 → 전처리 → output에 npz/joblib/csv/json 저장"""
+    config = {key: config[key] for key in DATA_KEYS}
+    if config["without_products"]:
         config.pop("product_path")
     data, continuous, categorical, integers, target = load_raw_data(config)
-    if not args.include_price and "price" in continuous:
+    if not config["include_price"] and "price" in continuous:
         continuous.remove("price")
     config.update(
         continuous_features=continuous, categorical_features=categorical,
@@ -37,9 +80,6 @@ def main():
         log_features=[col for col in [*integers, "price"] if col in continuous],
     )
     prepared = preprocess_data(data, config)
-    output = Path(args.output_dir)
-    if not output.is_absolute():
-        output = PROJECT_DIR / output
     output.mkdir(parents=True, exist_ok=True)
     for name in ("train", "validation", "test"):
         np.savez_compressed(output / f"{name}.npz", **getattr(prepared, name),
@@ -51,11 +91,56 @@ def main():
         **prepared.metadata, "config": config,
         "raw_data_report": data.attrs["raw_data_report"],
         "array_contract": "x_num: float32 [N,D_num]; x_cat: int64 [N,D_cat]",
-        "note": "Data preparation only; training is implemented separately in modules.",
     }
     (output / "metadata.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(prepared.metadata, ensure_ascii=False, indent=2))
     print(f"Prepared inputs saved to {output}")
+
+
+def main():
+    args = get_args()
+    config = vars(args).copy()
+    output = resolve(args.output_dir)
+
+    # 1. 데이터 준비
+    if args.skip_prepare:
+        if not (output / "metadata.json").exists():
+            raise FileNotFoundError(f"{output}에 전처리 결과가 없습니다. --skip-prepare 없이 실행하세요.")
+        print(f"Using prepared inputs in {output}")
+    else:
+        prepare_data(config, output)
+    if args.prepare_only:
+        return
+
+    # 2. 모형 생성
+    metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
+    torch.manual_seed(args.seed)
+    model = build_model(args.model, metadata, config)
+    print(f"Model {args.model}: {sum(p.numel() for p in model.parameters()):,} parameters")
+
+    # 3. 학습
+    config["validation_data"] = load_split("validation", output)
+    model, history = train_model(model, load_split("train", output), config)
+
+    # 4. 저장: inference.py가 같은 모형을 다시 만들 수 있도록 설정과 변수 구성을 함께 저장
+    checkpoint_dir = resolve(args.checkpoint_dir)
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    saved_config = {key: value for key, value in config.items() if key != "validation_data"}
+    torch.save({"model": args.model, "state_dict": model.state_dict(), "config": saved_config,
+                "metadata": metadata}, checkpoint_dir / f"{args.model}.pt")
+    (checkpoint_dir / f"{args.model}_history.json").write_text(json.dumps(history, indent=2), encoding="utf-8")
+    print(f"Model saved to {checkpoint_dir / f'{args.model}.pt'}")
+
+    # 5. 생성 확인 (전처리된 척도에서 학습 데이터와 비교)
+    model.eval()
+    syn_num, syn_cat = model.sample(2000)
+    real = load_split("train", output)
+    print("numeric mean  real", real["x_num"].mean(0).numpy().round(2), " synthetic", syn_num.mean(0).numpy().round(2))
+    print("numeric std   real", real["x_num"].std(0).numpy().round(2), " synthetic", syn_num.std(0).numpy().round(2))
+    for i, (name, k) in enumerate(zip(metadata["categorical_features"], metadata["num_categories"])):
+        p = np.bincount(real["x_cat"][:, i].numpy(), minlength=k) / len(real["x_cat"])
+        q = np.bincount(syn_cat[:, i].numpy(), minlength=k) / len(syn_cat)
+        print(f"{name:18s} category TV distance {0.5 * np.abs(p - q).sum():.3f}")
 
 
 if __name__ == "__main__":

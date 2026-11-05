@@ -1,3 +1,111 @@
+"""
+모형 생성·학습 (main.py에서 호출)
+
+  손실  -ELBO = 연속 변수 Gaussian NLL + 범주 변수 Cross-Entropy + β · KL
+  KL 항은 각 모형의 kl()을 사용 (Gaussian VAE: N(0, I), GMVAE: 혼합정규 사전분포)
+
+모형이 지켜야 할 형태 (MODELS에 등록하는 모든 모형 공통)
+  __init__(d_numerical, categories, ...)       나머지 인자는 config에서 같은 이름의 값을 찾아 넣음
+  forward(x_num, x_cat) → (recon_x_num, recon_x_logvar, recon_x_cat, mu_z, logvar_z)
+  kl(mu_z, logvar_z)    → 배치 평균 KL
+  sample(n)             → (x_num, x_cat)
+"""
+import inspect
+import math
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, TensorDataset
+
+from modules.gaussian_vae import Model_VAE
+from modules.gmvae import Model_GMVAE
+
+# 새 모형은 여기에 한 줄 추가하면 main.py의 --model 선택지에 나타남
+MODELS = {
+    "gaussian_vae": Model_VAE,
+    "gmvae": Model_GMVAE,
+}
+
+
+def load_split(name, prepared_dir):
+    """전처리 결과(train/validation/test.npz) → {'x_num': float32 Tensor, 'x_cat': int64 Tensor}"""
+    data = np.load(Path(prepared_dir) / f"{name}.npz")
+    return {"x_num": torch.from_numpy(data["x_num"]), "x_cat": torch.from_numpy(data["x_cat"])}
+
+
+def build_model(name, metadata, config):
+    """metadata.json의 변수 구성 + config의 하이퍼파라미터로 모형 생성
+    생성자가 받는 인자만 config에서 골라 넣으므로 모형마다 다른 인자(n_components 등)도 그대로 동작"""
+    model_class = MODELS[name]
+    params = inspect.signature(model_class.__init__).parameters
+    kwargs = {key: config[key] for key in params if key in config and key not in ("self", "d_numerical", "categories")}
+    return model_class(d_numerical = metadata["num_continuous_features"],
+                       categories = metadata["num_categories"], **kwargs)
+
+
+def vae_loss(model, x_num, x_cat, beta):
+    """배치 평균 -ELBO와 구성 요소 (연속 NLL, 범주 CE, KL)"""
+    recon_num, recon_logvar, recon_cat, mu_z, logvar_z = model(x_num, x_cat)
+    nll_num = 0.5 * (recon_logvar + (x_num - recon_num).pow(2) / recon_logvar.exp() + math.log(2 * math.pi))
+    nll_num = nll_num.sum(dim = 1).mean()
+    ce_cat = sum(F.cross_entropy(logits, x_cat[:, i]) for i, logits in enumerate(recon_cat))
+    kl = model.kl(mu_z, logvar_z)
+    return nll_num + ce_cat + beta * kl, nll_num, ce_cat, kl
+
+
 def train_model(model, train_data, config):
-    # 모형 학습
-    pass
+    """모형 학습. 검증 손실이 가장 낮았던 가중치를 모형에 되돌려 놓고 (model, history)를 반환
+
+    config 키: epochs, batch_size, lr, beta, warmup, patience, device, seed, validation_data(없으면 학습 손실로 판단)"""
+    torch.manual_seed(config["seed"])
+    device = torch.device(config["device"])
+    model.to(device)
+
+    loader = DataLoader(TensorDataset(train_data["x_num"], train_data["x_cat"]),
+                        batch_size = config["batch_size"], shuffle = True)
+    val = config.get("validation_data")
+    optimizer = torch.optim.Adam(model.parameters(), lr = config["lr"])
+
+    history, best_loss, best_state, wait = [], float("inf"), None, 0
+    for epoch in range(1, config["epochs"] + 1):
+        beta = config["beta"] * min(1.0, epoch / max(config["warmup"], 1))     # KL 가중치를 서서히 키움
+        model.train()
+        train_loss = 0.0
+        for x_num, x_cat in loader:
+            x_num, x_cat = x_num.to(device), x_cat.to(device)
+            loss, *_ = vae_loss(model, x_num, x_cat, beta)
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"epoch {epoch}: 손실이 발산했습니다 (lr이나 beta를 낮춰 보세요)")
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            train_loss += loss.item() * len(x_num)
+        record = {"epoch": epoch, "beta": beta, "train_loss": train_loss / len(loader.dataset)}
+
+        # 검증 손실은 β를 최종값으로 고정해 계산해야 epoch 간 비교가 가능
+        if val is not None:
+            model.eval()
+            with torch.no_grad():
+                loss, nll_num, ce_cat, kl = vae_loss(model, val["x_num"].to(device), val["x_cat"].to(device),
+                                                     config["beta"])
+            record.update(val_loss = loss.item(), val_num = nll_num.item(), val_cat = ce_cat.item(), val_kl = kl.item())
+        history.append(record)
+        print(f"[{epoch:3d}] train {record['train_loss']:.3f}"
+              + (f" | val {record['val_loss']:.3f} (num {record['val_num']:.3f}, cat {record['val_cat']:.3f},"
+                 f" kl {record['val_kl']:.2f})" if val is not None else ""), flush = True)
+
+        monitored = record.get("val_loss", record["train_loss"])
+        if monitored < best_loss:
+            best_loss, wait = monitored, 0
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        elif epoch > config["warmup"]:
+            wait += 1
+            if wait >= config["patience"]:
+                print(f"조기 종료: {config['patience']} epoch 동안 개선 없음")
+                break
+
+    model.load_state_dict(best_state)
+    print(f"최적 검증 손실 {best_loss:.3f}")
+    return model, history

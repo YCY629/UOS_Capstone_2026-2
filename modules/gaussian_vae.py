@@ -232,6 +232,8 @@ class Reconstructor(nn.Module):
 
         recon_x_num = torch.mul(h_num, self.weight.unsqueeze(0)).sum(-1)
         recon_x_logvar = torch.mul(h_num, self.weight_logvar.unsqueeze(0)).sum(-1)
+        # log σ²를 [-4, 4]로 제한: 정수형 변수(log1p 후에도 이산값)에서 σ → 0으로 붕괴해 NLL이 발산하는 것을 막음
+        recon_x_logvar = recon_x_logvar.clamp(-4.0, 4.0)
         recon_x_cat = []
 
         for i, recon in enumerate(self.cat_recons):
