@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from datasets.raw_data import load_raw_data
 from datasets.preprocess import preprocess_data
-from modules.train import MODELS, build_model, load_split, train_model
+from modules.train import MODELS, SCHEDULERS, build_model, load_split, train_model
 
 PROJECT_DIR = Path(__file__).resolve().parent
 
@@ -50,12 +50,21 @@ def get_args():
     model.add_argument("--n-components", type=int, default=50, help="GMVAE 혼합 성분 수")
 
     train = parser.add_argument_group("train")
-    train.add_argument("--epochs", type=int, default=100)
-    train.add_argument("--batch-size", type=int, default=512)
-    train.add_argument("--lr", type=float, default=1e-3)
-    train.add_argument("--beta", type=float, default=1.0, help="KL 가중치")
+    train.add_argument("--epochs", type=int, default=100) # 추후 4,000으로 진행
+    train.add_argument("--batch-size", type=int, default=512) #256, 512, 1024등으로 조절
+    train.add_argument("--lr", type=float, default=1e-3) #1e-3, 2e-3등으로 조절
+    train.add_argument("--beta", type=float, default=0.1, help="KL 가중치")
     train.add_argument("--warmup", type=int, default=10, help="β를 0에서 beta까지 키우는 epoch 수")
     train.add_argument("--patience", type=int, default=10)
+    train.add_argument("--lr-scheduler", choices=SCHEDULERS, default="exponential",
+                       help="학습률 스케줄러 (β warmup 이후 적용). none이면 학습률 고정(기존 동작)")
+    train.add_argument("--lr-gamma", type=float, default=0.95,
+                       help="exponential: 매 epoch 곱하는 비율 (lr · gamma^t)")
+    train.add_argument("--lr-factor", type=float, default=0.5, help="plateau/step: 줄일 때 곱하는 비율")
+    train.add_argument("--lr-patience", type=int, default=5,
+                       help="plateau: 이 epoch 수 동안 개선 없으면 학습률 감소 (--patience보다 작게)")
+    train.add_argument("--lr-step-size", type=int, default=20, help="step: 학습률을 줄이는 간격(epoch)")
+    train.add_argument("--min-lr", type=float, default=1e-5, help="학습률 하한")
     train.add_argument("--device", default="cpu")
     train.add_argument("--checkpoint-dir", default="datasets/data/checkpoints")
     return parser.parse_args()

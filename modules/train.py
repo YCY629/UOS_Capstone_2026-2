@@ -55,10 +55,52 @@ def vae_loss(model, x_num, x_cat, beta):
     return nll_num + ce_cat + beta * kl, nll_num, ce_cat, kl
 
 
+SCHEDULERS = ("none", "exponential", "plateau", "cosine", "step")
+
+
+def build_scheduler(optimizer, config):
+    """학습률 스케줄러. β warmup이 끝난 뒤(epoch > warmup)부터 epoch마다 한 번씩 갱신
+
+      none         학습률 고정 (기존 동작)
+      exponential  매 epoch lr × lr_gamma (지수 감소): lr_t = lr · lr_gamma^t,  t = warmup 이후 지난 epoch 수
+                   예) lr 0.001, lr_gamma 0.95 → 10 epoch 뒤 0.001 · 0.95^10 ≈ 5.99e-4
+      plateau      감시 손실(검증 손실, 없으면 학습 손실)이 lr_patience epoch를 넘게 줄지 않으면 lr × lr_factor
+      cosine       warmup 이후 남은 epoch 동안 lr에서 min_lr까지 코사인 곡선으로 감소
+      step         warmup 이후 lr_step_size epoch마다 lr × lr_factor (계단식)
+    모든 경우 학습률은 min_lr 아래로 내려가지 않는다 (exponential·step은 계산 후 하한 적용)"""
+    name = config.get("lr_scheduler", "none")
+    factor, min_lr = config.get("lr_factor", 0.5), config.get("min_lr", 1e-5)
+    if name not in SCHEDULERS:
+        raise ValueError(f"lr_scheduler must be one of {SCHEDULERS}")
+    if name == "none":
+        return None
+    if name == "exponential":
+        return torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma = config.get("lr_gamma", 0.95))
+    if name == "plateau":
+        return torch.optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, mode = "min", factor = factor, patience = config.get("lr_patience", 5), min_lr = min_lr)
+    if name == "cosine":
+        return torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max = max(config["epochs"] - config["warmup"], 1), eta_min = min_lr)
+    return torch.optim.lr_scheduler.StepLR(optimizer, step_size = config.get("lr_step_size", 20), gamma = factor)
+
+
+def step_scheduler(scheduler, optimizer, monitored, min_lr):
+    if scheduler is None:
+        return
+    if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
+        scheduler.step(monitored)
+    else:
+        scheduler.step()
+        for group in optimizer.param_groups:                     # ExponentialLR·StepLR에는 하한이 없으므로 직접 적용
+            group["lr"] = max(group["lr"], min_lr)
+
+
 def train_model(model, train_data, config):
     """모형 학습. 검증 손실이 가장 낮았던 가중치를 모형에 되돌려 놓고 (model, history)를 반환
 
-    config 키: epochs, batch_size, lr, beta, warmup, patience, device, seed, validation_data(없으면 학습 손실로 판단)"""
+    config 키: epochs, batch_size, lr, beta, warmup, patience, device, seed, validation_data(없으면 학습 손실로 판단)
+               lr_scheduler(기본 none), lr_factor, lr_patience, lr_step_size, min_lr  — build_scheduler 참고"""
     torch.manual_seed(config["seed"])
     device = torch.device(config["device"])
     model.to(device)
@@ -67,6 +109,7 @@ def train_model(model, train_data, config):
                         batch_size = config["batch_size"], shuffle = True)
     val = config.get("validation_data")
     optimizer = torch.optim.Adam(model.parameters(), lr = config["lr"])
+    scheduler = build_scheduler(optimizer, config)
 
     history, best_loss, best_state, wait = [], float("inf"), None, 0
     for epoch in range(1, config["epochs"] + 1):
@@ -82,7 +125,8 @@ def train_model(model, train_data, config):
             loss.backward()
             optimizer.step()
             train_loss += loss.item() * len(x_num)
-        record = {"epoch": epoch, "beta": beta, "train_loss": train_loss / len(loader.dataset)}
+        record = {"epoch": epoch, "beta": beta, "lr": optimizer.param_groups[0]["lr"],   # 이 epoch에 쓴 학습률
+                  "train_loss": train_loss / len(loader.dataset)}
 
         # 검증 손실은 β를 최종값으로 고정해 계산해야 epoch 간 비교가 가능
         if val is not None:
@@ -92,11 +136,13 @@ def train_model(model, train_data, config):
                                                      config["beta"])
             record.update(val_loss = loss.item(), val_num = nll_num.item(), val_cat = ce_cat.item(), val_kl = kl.item())
         history.append(record)
-        print(f"[{epoch:3d}] train {record['train_loss']:.3f}"
+        print(f"[{epoch:3d}] lr {record['lr']:.2e} | train {record['train_loss']:.3f}"
               + (f" | val {record['val_loss']:.3f} (num {record['val_num']:.3f}, cat {record['val_cat']:.3f},"
                  f" kl {record['val_kl']:.2f})" if val is not None else ""), flush = True)
 
         monitored = record.get("val_loss", record["train_loss"])
+        if epoch > config["warmup"]:               # β warmup 동안은 손실 함수가 바뀌는 중이므로 학습률 고정
+            step_scheduler(scheduler, optimizer, monitored, config.get("min_lr", 1e-5))
         if monitored < best_loss:
             best_loss, wait = monitored, 0
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
