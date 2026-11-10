@@ -1,3 +1,6 @@
+#%%
+print('h')
+#%%
 """Streaming review embeddings; full corpus by default, optional reservoir sample.
 
 Run from project root: python -m datasets.build_embeddings --help
