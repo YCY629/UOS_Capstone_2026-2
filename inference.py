@@ -1,3 +1,4 @@
+#%%
 import torch
 import joblib
 import argparse
@@ -76,15 +77,14 @@ def load_trained_model(model_name):
     model.eval()
 
     return model, checkpoint["metadata"]
-
-def main():
-    # 1. 실행 옵션 설정
+def get_args(debug):
     parser = argparse.ArgumentParser()
 
     parser.add_argument(
         "--model",
         choices=["gaussian_vae", "gmvae"],
-        required=True
+        # required=True,
+        default="gaussian_vae"
     )
 
     parser.add_argument(
@@ -93,8 +93,17 @@ def main():
         default=1000
     )
 
-    args = parser.parse_args()
+    if debug:
+        return parser.parse_args(args=[])
+    else:
+        return parser.parse_args()
+#%%
+def main():
+    # 1. 실행 옵션 설정
+    #%%
+    args = get_args(debug=1)
 
+#%%
     if args.n_samples <= 0:
         parser.error("--n-samples는 1 이상의 정수여야 합니다.")
 
@@ -114,6 +123,7 @@ def main():
     print("모델:", args.model)
     print("데이터 크기:", synthetic_data.shape)
     print("저장 경로:", output_path)
-
+#%%
 if __name__ == "__main__":
     main()
+# %%
