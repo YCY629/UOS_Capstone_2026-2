@@ -16,12 +16,90 @@ splits, imputation, encoding, scaling and top-product grouping belong elsewhere.
 import gzip
 import json
 import random
+import sqlite3
+import tempfile
+import math
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
+
+
+def build_merged_dataset(review_path="All_Beauty.jsonl",
+                         product_path="meta_All_Beauty.jsonl",
+                         output_dir=None):
+    """Create a separate full, lossless JSONL left join; legacy loader unchanged.
+
+    Product records are indexed on disk to bound memory. Nested JSON values and
+    original review text are retained. A manifest is written only on completion.
+    review_row_id is the zero-based nonblank source review record position.
+    """
+    reviews, products = _resolve_path(review_path), _resolve_path(product_path)
+    output = Path(output_dir) if output_dir is not None else DATA_DIR / "merged"
+    output.mkdir(parents=True, exist_ok=False)
+    sources = {"reviews": reviews, "products": products}
+    fingerprints = {key: {"path": str(path.resolve()), "size": path.stat().st_size,
+                          "mtime_ns": path.stat().st_mtime_ns} for key, path in sources.items()}
+    config = {"sources": fingerprints, "join": "many-to-one left on parent_asin",
+              "id_basis": "zero-based nonblank source review record position",
+              "format": "jsonl", "schema_version": 1}
+    (output / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    count = matched = product_count = 0
+    with tempfile.TemporaryDirectory(prefix="product-index-", dir=output) as temp:
+        connection = sqlite3.connect(str(Path(temp) / "products.sqlite"))
+        try:
+            connection.execute("CREATE TABLE products (id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+            for record in _records(products):
+                key = record.get("parent_asin")
+                if not isinstance(key, str) or not key:
+                    raise ValueError("Product parent_asin must be a nonempty string")
+                try:
+                    connection.execute("INSERT INTO products VALUES (?, ?)",
+                                       (key, json.dumps(record, ensure_ascii=False)))
+                except sqlite3.IntegrityError as exc:
+                    raise ValueError(f"Duplicate product parent_asin: {key}") from exc
+                product_count += 1
+            connection.commit()
+            with (output / "data.jsonl").open("w", encoding="utf-8") as stream:
+                for position, record in enumerate(_records(reviews)):
+                    row = dict(record)
+                    row.update(_review_row(record))
+                    row["review_row_id"] = position
+                    timestamp = row.get("timestamp")
+                    date = datetime.fromtimestamp(timestamp / 1000, timezone.utc) if timestamp is not None else None
+                    row["review_year"] = date.year if date else None
+                    row["review_month"] = date.month if date else None
+                    key = row.get("parent_asin")
+                    item = connection.execute("SELECT payload FROM products WHERE id = ?", (key,)).fetchone()
+                    product = json.loads(item[0]) if item else {}
+                    row.update({f"product_{k}": v for k, v in product.items() if k != "parent_asin"})
+                    row["product_metadata_missing"] = item is None
+                    row["product_category"] = product.get("main_category")
+                    try:
+                        price = float(product.get("price"))
+                        row["price"] = price if math.isfinite(price) and price >= 0 else None
+                    except (ValueError, TypeError):
+                        row["price"] = None
+                    stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+                    count += 1
+                    matched += item is not None
+                    if count % 100000 == 0:
+                        print(f"Merged {count} reviews", flush=True)
+        finally:
+            connection.close()
+    if not count:
+        raise ValueError("No review records found")
+    for key, path in sources.items():
+        stat = path.stat()
+        if (stat.st_size, stat.st_mtime_ns) != (fingerprints[key]["size"], fingerprints[key]["mtime_ns"]):
+            raise RuntimeError(f"Source changed during merge: {path}")
+    manifest = dict(config, data_file="data.jsonl", rows=count, products=product_count,
+                    matched_reviews=matched, unmatched_reviews=count - matched)
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
 REVIEW_FIELDS = (
     "rating", "verified_purchase", "helpful_vote", "timestamp", "title",
     "text", "images", "asin", "parent_asin", "user_id",
