@@ -3,9 +3,10 @@
 프로젝트 루트에서:
   python3.14 main.py --model gaussian_vae              # 전처리 → 학습
   python3.14 main.py --model gmvae --skip-prepare      # 저장된 전처리 결과로 학습만
+  python3.14 main.py --model tabsyn --skip-prepare --beta 0.01   # VAE 학습 → 잠재공간 Diffusion 학습
   python3.14 main.py --prepare-only                    # 전처리만 (기존 main.py와 동일)
 """
-
+#%%
 import argparse
 import json
 from pathlib import Path
@@ -48,6 +49,8 @@ def get_args():
     model.add_argument("--n-head", type=int, default=1)
     model.add_argument("--factor", type=int, default=32)
     model.add_argument("--n-components", type=int, default=50, help="GMVAE 혼합 성분 수")
+    model.add_argument("--dim-t", type=int, default=1024, help="TabSyn: Diffusion MLP 폭")
+    model.add_argument("--num-steps", type=int, default=50, help="TabSyn: 생성 시 노이즈 제거 단계 수")
 
     train = parser.add_argument_group("train")
     train.add_argument("--epochs", type=int, default=100) # 추후 4,000으로 진행
@@ -65,6 +68,11 @@ def get_args():
                        help="plateau: 이 epoch 수 동안 개선 없으면 학습률 감소 (--patience보다 작게)")
     train.add_argument("--lr-step-size", type=int, default=20, help="step: 학습률을 줄이는 간격(epoch)")
     train.add_argument("--min-lr", type=float, default=1e-5, help="학습률 하한")
+    train.add_argument("--diffusion-epochs", type=int, default=10000, help="TabSyn: Diffusion 최대 epoch")
+    train.add_argument("--diffusion-batch-size", type=int, default=4096)
+    train.add_argument("--diffusion-lr", type=float, default=1e-3)
+    train.add_argument("--diffusion-patience", type=int, default=500,
+                       help="TabSyn: 이 epoch 수 동안 개선 없으면 Diffusion 학습 종료")
     train.add_argument("--device", default="cpu")
     train.add_argument("--checkpoint-dir", default="datasets/data/checkpoints")
     return parser.parse_args()
@@ -130,6 +138,11 @@ def main():
     # 3. 학습
     config["validation_data"] = load_split("validation", output)
     model, history = train_model(model, load_split("train", output), config)
+    diffusion_history = None
+    if hasattr(model, "fit_diffusion"):                 # TabSyn: VAE 학습 뒤 잠재공간 Diffusion 학습 (train만 사용)
+        diffusion_history = model.fit_diffusion(
+            load_split("train", output), epochs=args.diffusion_epochs, batch_size=args.diffusion_batch_size,
+            lr=args.diffusion_lr, patience=args.diffusion_patience, seed=args.seed)
 
     # 4. 저장: inference.py가 같은 모형을 다시 만들 수 있도록 설정과 변수 구성을 함께 저장
     checkpoint_dir = resolve(args.checkpoint_dir)
@@ -138,6 +151,9 @@ def main():
     torch.save({"model": args.model, "state_dict": model.state_dict(), "config": saved_config,
                 "metadata": metadata}, checkpoint_dir / f"{args.model}.pt")
     (checkpoint_dir / f"{args.model}_history.json").write_text(json.dumps(history, indent=2), encoding="utf-8")
+    if diffusion_history is not None:
+        (checkpoint_dir / f"{args.model}_diffusion_history.json").write_text(
+            json.dumps(diffusion_history, indent=2), encoding="utf-8")
     print(f"Model saved to {checkpoint_dir / f'{args.model}.pt'}")
 
     # 5. 생성 확인 (전처리된 척도에서 학습 데이터와 비교)
@@ -154,3 +170,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+#%%

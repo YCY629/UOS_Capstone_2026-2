@@ -21,11 +21,13 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from modules.gaussian_vae import Model_VAE
 from modules.gmvae import Model_GMVAE
+from modules.tabsyn import Model_TabSyn
 
 # 새 모형은 여기에 한 줄 추가하면 main.py의 --model 선택지에 나타남
 MODELS = {
     "gaussian_vae": Model_VAE,
     "gmvae": Model_GMVAE,
+    "tabsyn": Model_TabSyn,         # VAE 학습 뒤 main.py에서 fit_diffusion()으로 잠재공간 Diffusion 학습
 }
 
 
