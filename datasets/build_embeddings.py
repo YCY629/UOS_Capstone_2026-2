@@ -1,6 +1,3 @@
-#%%
-print('h')
-#%%
 """Streaming review embeddings; full corpus by default, optional reservoir sample.
 
 Run from project root: python -m datasets.build_embeddings --help
@@ -34,6 +31,67 @@ def iter_embedding_shards(output_dir):
     for shard in manifest["shards"]:
         with np.load(root / shard["file"], allow_pickle=False) as data:
             yield {key: data[key] for key in data.files}
+
+
+def merge_embedding_shards(input_dir, output_dir):
+    source, output = Path(input_dir).resolve(), Path(output_dir).resolve()
+    manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    config = json.loads((source / "config.json").read_text(encoding="utf-8"))
+    rows, dimension = manifest["rows"], manifest["dimension"]
+    shards = manifest["shards"]
+    if rows <= 0 or dimension <= 0 or not shards:
+        raise ValueError("Expected a nonempty completed embedding dataset")
+    if sum(shard["rows"] for shard in shards) != rows:
+        raise ValueError("Shard row counts differ from the manifest total")
+    names = [shard["file"] for shard in shards]
+    if len(set(names)) != len(names):
+        raise ValueError("Duplicate shard filenames")
+    for name in names:
+        if Path(name).name != name:
+            raise ValueError("Shard filenames must be local to the input directory")
+    output.mkdir(parents=True, exist_ok=False)
+    arrays = {
+        "embeddings": np.empty((rows, dimension), dtype=manifest["dtype"]),
+        "source_positions": np.empty(rows, dtype=np.int64),
+        "row_positions": np.empty(rows, dtype=np.int64),
+    }
+    offset = 0
+    for shard in shards:
+        end = offset + shard["rows"]
+        with np.load(source / shard["file"], allow_pickle=False) as data:
+            if set(data.files) != set(arrays):
+                raise ValueError(f"Unexpected arrays in {shard['file']}")
+            for key, target in arrays.items():
+                value = data[key]
+                if value.shape != target[offset:end].shape or value.dtype != target.dtype:
+                    raise ValueError(f"Invalid {key} shape or dtype in {shard['file']}")
+                target[offset:end] = value
+        if not np.isfinite(arrays["embeddings"][offset:end]).all():
+            raise ValueError(f"Nonfinite embeddings in {shard['file']}")
+        if not np.array_equal(arrays["row_positions"][offset:end], np.arange(offset, end)):
+            raise ValueError(f"Invalid row order in {shard['file']}")
+        offset = end
+    if (arrays["source_positions"] < 0).any() or len(np.unique(arrays["source_positions"])) != rows:
+        raise ValueError("Source positions must be nonnegative and unique")
+
+    filename = "embeddings.npz"
+    partial = output / "embeddings.npz.part"
+    with partial.open("wb") as stream:
+        np.savez(stream, **arrays)
+    # Verify the saved values and both ID arrays before publishing completion.
+    with np.load(partial, allow_pickle=False) as saved:
+        for key, expected in arrays.items():
+            if not np.array_equal(saved[key], expected):
+                raise RuntimeError(f"Saved {key} differs from source shards")
+    partial.replace(output / filename)
+    provenance = {"input_dir": str(source), "input_shards": len(shards),
+                  "verified_equal": True}
+    config = dict(config, consolidation=provenance)
+    manifest = dict(manifest, consolidation=provenance,
+                    shards=[{"file": filename, "rows": rows}])
+    (output / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
 
 
 def iter_reviews(path, sample_size=None, seed=42):
@@ -71,7 +129,8 @@ def review_text(record, fields):
 
 
 def build_embeddings(review_path, output_dir, encode, *, sample_size=None,
-                     seed=42, batch_size=32, fields=("title", "text"), metadata=None):
+                     seed=42, batch_size=32, fields=("title", "text"), metadata=None,
+                     shard_size=30000):
     """Write bounded-size shards. Only a final manifest marks a complete run.
 
     Output directory must be new: interrupted runs remain identifiable and are
@@ -79,6 +138,8 @@ def build_embeddings(review_path, output_dir, encode, *, sample_size=None,
     """
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
+    if isinstance(shard_size, bool) or not isinstance(shard_size, int) or shard_size <= 0:
+        raise ValueError("shard_size must be a positive integer")
     if not fields:
         raise ValueError("fields must not be empty")
     path = _resolve_path(review_path)
@@ -95,14 +156,29 @@ def build_embeddings(review_path, output_dir, encode, *, sample_size=None,
     stat = path.stat()
     config = dict(source=str(path.resolve()), source_size=stat.st_size,
                   source_mtime_ns=stat.st_mtime_ns, sample_size=sample_size,
-                  seed=seed, batch_size=batch_size, fields=list(fields),
+                  seed=seed, batch_size=batch_size, shard_size=shard_size, fields=list(fields),
                   encoder=metadata or {}, merged_dataset=merged_manifest,
                   position_basis="review_row_id or nonblank JSON record, zero-based")
     (output / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     count, dimension, shards, batch = 0, None, [], []
 
+    shard_vectors, shard_positions = [], []
+    buffered, written = 0, 0
+
+    def save_shard():
+        nonlocal buffered, written
+        name = f"part-{len(shards):06d}.npz"
+        np.savez(output / name, embeddings=np.concatenate(shard_vectors),
+                 source_positions=np.concatenate(shard_positions),
+                 row_positions=np.arange(written, written + buffered, dtype=np.int64))
+        shards.append({"file": name, "rows": buffered})
+        written += buffered
+        shard_vectors.clear()
+        shard_positions.clear()
+        buffered = 0
+
     def flush():
-        nonlocal count, dimension
+        nonlocal count, dimension, buffered
         texts = [review_text(record, fields) for _, record in batch]
         vectors = np.asarray(encode(texts), dtype=np.float32)
         if (vectors.ndim != 2 or vectors.shape[0] != len(batch) or
@@ -111,11 +187,16 @@ def build_embeddings(review_path, output_dir, encode, *, sample_size=None,
         if dimension is not None and dimension != vectors.shape[1]:
             raise ValueError("Embedding dimension changed between batches")
         dimension = vectors.shape[1]
-        name = f"part-{len(shards):06d}.npz"
-        np.savez(output / name, embeddings=vectors,
-                 source_positions=np.array([p for p, _ in batch], dtype=np.int64),
-                 row_positions=np.arange(count, count + len(batch), dtype=np.int64))
-        shards.append({"file": name, "rows": len(batch)})
+        positions = np.array([p for p, _ in batch], dtype=np.int64)
+        start = 0
+        while start < len(batch):
+            end = min(len(batch), start + shard_size - buffered)
+            shard_vectors.append(vectors[start:end])
+            shard_positions.append(positions[start:end])
+            buffered += end - start
+            if buffered == shard_size:
+                save_shard()
+            start = end
         count += len(batch)
         print(f"Embedded {count} reviews", flush=True)
         batch.clear()
@@ -126,6 +207,8 @@ def build_embeddings(review_path, output_dir, encode, *, sample_size=None,
             flush()
     if batch:
         flush()
+    if buffered:
+        save_shard()
     if count == 0:
         raise ValueError("No review records found")
     final_stat = path.stat()
@@ -277,11 +360,14 @@ def main():
     parser.add_argument("--model-id", help="Override preset checkpoint or use a local model directory")
     parser.add_argument("--pooling", choices=["mean", "last"], help="Only for custom --model-id without --model")
     parser.add_argument("--output-dir")
+    parser.add_argument("--merge-from", help="Combine existing embedding shards without loading a model")
     parser.add_argument("--smoke-test", action="store_true",
                         help="Load pretrained checkpoint and embed two short texts; no dataset output")
     parser.add_argument("--sample-size", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--batch-size", type=int, default=32, help="Texts per model inference batch")
+    parser.add_argument("--shard-size", type=int, default=30000,
+                        help="Rows per saved NPZ, independent of inference batch size (default: 30000)")
     parser.add_argument("--max-length", type=int, default=512)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--normalize", action=argparse.BooleanOptionalAction, default=None)
@@ -292,6 +378,17 @@ def main():
     parser.add_argument("--instruction", help="Optional Qwen instruction; default is document mode")
     parser.add_argument("--fields", nargs="+", default=["title", "text"])
     args = parser.parse_args()
+    if args.merge_from:
+        if args.smoke_test or args.model or args.model_id or args.pooling or args.instruction:
+            parser.error("--merge-from cannot be combined with model inference options")
+        if not args.output_dir:
+            parser.error("--output-dir is required with --merge-from")
+        manifest = merge_embedding_shards(args.merge_from, args.output_dir)
+        print(f"Merged {manifest['rows']} rows into {Path(args.output_dir) / 'embeddings.npz'}")
+        print("Verified: vectors and row IDs are unchanged. Original shards were kept.")
+        return
+    if args.shard_size <= 0:
+        parser.error("shard-size must be positive")
     if args.batch_size <= 0 or args.max_length <= 0 or (args.sample_size is not None and args.sample_size <= 0):
         parser.error("batch-size, max-length and sample-size must be positive")
     if not args.model and (not args.model_id or not args.pooling):
@@ -334,7 +431,8 @@ def main():
         return
     build_embeddings(args.review_path, args.output_dir, encoder,
                      sample_size=args.sample_size, seed=args.seed,
-                     batch_size=args.batch_size, fields=args.fields, metadata=encoder.metadata)
+                     batch_size=args.batch_size, fields=args.fields, metadata=encoder.metadata,
+                     shard_size=args.shard_size)
 
 
 if __name__ == "__main__":

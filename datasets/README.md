@@ -1,5 +1,135 @@
 # Amazon Reviews 2023 실험 데이터
 
+## 공유받은 사람이 실행할 순서 (Qwen 30,000개, Linux/Bash)
+
+`git pull`은 코드만 받습니다. `datasets/data/` 전체가 `.gitignore`에 포함되어 있어
+원본·병합 데이터·모델 캐시·임베딩 결과는 별도로 전송받거나 아래 명령으로 생성해야 합니다.
+기존 결과를 그대로 받으려면 임베딩 출력 폴더의 NPZ와 `config.json`, `manifest.json`을
+모두 복사하고, 원본 행 연결에 사용할 `merged/`도 함께 받으세요.
+다음은 데이터가 없는 환경에서 직접 생성하는 순서입니다. 프로젝트 루트에서 실행하세요.
+
+### 1. 코드 갱신과 환경 준비
+
+```bash
+cd ~/UOS_Capstone_2026-2
+git pull
+# capstone 환경이 없을 때만 생성
+conda create -n capstone python=3.11 -y
+conda activate capstone
+python -m pip install -r requirements-embeddings.txt
+```
+
+이후 명령도 `(capstone)` 환경에서 실행합니다. HPC에서는 계산 작업을 로그인 노드가 아닌
+할당받은 계산 노드에서 실행하세요. CPU 작업과 GPU 작업은 별도 할당해도 됩니다.
+다운로드에는 외부 인터넷 연결이 필요합니다. GPU 파티션·자원 요청 방식은 서버마다 다릅니다.
+
+### 2. 원본 다운로드와 전체 병합
+
+```bash
+python datasets/download_data.py --with-products
+python -m datasets.build_merged_data
+```
+
+다운로드 폴더는 자동 생성됩니다. 이미 받은 원본은 재사용하며 샘플 CSV는 만들지 않습니다.
+병합 출력 폴더가 이미 있으면 덮어쓰지 않습니다. 완성된 `merged/manifest.json`이 있으면
+기존 결과를 사용하고 병합 명령을 건너뛰세요. 중단된 결과는 보관 경로를 바꾸거나 정리한 뒤 재실행하세요.
+
+### 3. GPU 확인과 실제 임베딩
+
+GPU를 할당받은 터미널에서 환경과 프로젝트 위치를 확인한 뒤 실행합니다.
+
+```bash
+conda activate capstone
+cd ~/UOS_Capstone_2026-2
+python -m datasets.build_embeddings --model qwen --device cuda --smoke-test
+python -m datasets.build_embeddings --input-path merged/data.jsonl --model qwen --sample-size 30000 --seed 42 --fields product_title title text --output-dir datasets/data/embeddings/qwen/sample30000_seed42 --batch-size 8 --device cuda
+```
+
+`smoke-test`에서 `shape: [2, 1024]`, `finite: true`를 확인합니다.
+실제 임베딩은 제품명 → 리뷰 제목 → 본문을 연결해 리뷰당 벡터 하나를 만듭니다.
+기본 입력 길이 제한은 512토큰이며 뒤쪽 텍스트는 잘릴 수 있습니다.
+모델이 캐시에 없으면 자동 다운로드합니다. `--revision`을 생략하면 체크포인트의 기본 버전을 받습니다.
+기존 검증 결과와 같은 모델 버전을 쓰려면 위 두 명령에
+`--revision 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3`를 추가하세요.
+동일 원본·순서·seed는 같은 리뷰를 선택하지만 환경 차이로 벡터 수치까지 완전히 같다는 보장은 없습니다.
+
+`--batch-size 8`은 추론 단위이며, 기본 `--shard-size 30000`은 파일 저장 단위입니다.
+따라서 이번 명령은 처음부터 NPZ 하나를 생성하며 별도로 합칠 필요가 없습니다.
+출력 폴더가 이미 있으면 새 폴더명을 지정하세요. 자동 덮어쓰기·중단 지점 재개는 지원하지 않습니다.
+
+### 4. 생성되어야 하는 결과
+
+```text
+datasets/data/
+├── All_Beauty.jsonl                        # 전체 리뷰 원본, 약 312MiB
+├── meta_All_Beauty.jsonl                   # 전체 제품 원본, 약 204MiB
+├── merged/
+│   ├── data.jsonl                         # 전체 병합, 약 2.1GiB
+│   ├── config.json
+│   └── manifest.json                      # 병합 정상 완료 기록
+└── embeddings/qwen/sample30000_seed42/
+    ├── part-000000.npz                    # 새 코드: 30,000행을 한 파일에 저장
+    ├── config.json                        # 모델·입력·샘플링 설정
+    └── manifest.json                      # 임베딩 정상 완료 기록
+```
+
+현재 원본 기준 병합 결과는 701,528행, 제품 메타데이터는 112,590건입니다.
+새 NPZ에는 다음 배열이 저장됩니다 (총 약 118MiB).
+
+| 배열 | 크기 / 자료형 | 의미 |
+|---|---|---|
+| `embeddings` | `[30000, 1024]`, float32 | Qwen 벡터 |
+| `source_positions` | `[30000]`, int64 | 병합 데이터의 `review_row_id` |
+| `row_positions` | `[30000]`, int64 | 이번 결과 내 순번 0~29999 |
+
+벡터는 기본 L2 정규화되어 길이가 약 1입니다. NPZ에는 원문·평점·가격을 복사하지 않습니다.
+원본 행 연결을 위해 `merged/`를 보관하세요. 완료 확인:
+
+```bash
+python - <<'CHECK'
+import json
+from pathlib import Path
+import numpy as np
+root = Path("datasets/data/embeddings/qwen/sample30000_seed42")
+m = json.loads((root / "manifest.json").read_text())
+assert m["rows"] == 30000 and m["dimension"] == 1024
+assert m["fields"] == ["product_title", "title", "text"]
+assert m["seed"] == 42 and len(m["shards"]) == 1
+with np.load(root / m["shards"][0]["file"], allow_pickle=False) as d:
+    v = d["embeddings"]
+    assert v.shape == (30000, 1024) and v.dtype == np.float32
+    assert np.isfinite(v).all()
+    assert np.allclose(np.linalg.norm(v, axis=1), 1, atol=1e-5)
+    assert d["source_positions"].shape == (30000,)
+    assert len(np.unique(d["source_positions"])) == 30000
+    assert np.array_equal(d["row_positions"], np.arange(30000))
+print("OK: 30,000 embeddings, 1,024 dimensions, IDs and normalization verified")
+CHECK
+```
+
+이 단계에서는 PCA·사전분포 추정을 수행하지 않습니다. 현재 `llm_prior.py`는 리뷰 임베딩과
+직접 연결되지 않으며, 설계 논의 후 수정할 예정입니다.
+
+### 5. 현재 서버에 있는 기존 데이터의 삭제 기준
+
+
+아래 표는 **현재 서버에 이미 존재하는 결과 기준**입니다. 새 환경의 결과를 삭제하라는 뜻이 아닙니다.
+현재는 기존 3,750개 파일을 합친 결과가 원본과 완전히 같은지 전체 검증까지 완료했습니다.
+
+| 경로 (`datasets/data/` 기준) | 현재 처리 |
+|---|---|
+| `embeddings/qwen/sample30000_seed42/` | 기존 3,750개 분할 파일 폴더. 검증된 combined 폴더를 유지하면 삭제 가능 |
+| `embeddings/qwen/sample30000_seed42_combined/` | 현재 사용할 최종 결과. `embeddings.npz`, `config.json`, `manifest.json` 세 파일 모두 유지 |
+| `All_Beauty_sample_30000_seed42_with_products.csv` 및 같은 이름의 `.json` | 이전 실험용 샘플. 이미 삭제했으며 새 다운로더는 만들지 않음 |
+| `merged/` | 원본 행 ID와 리뷰·제품 정보를 연결하기 위해 유지 권장 |
+| `All_Beauty.jsonl`, `meta_All_Beauty.jsonl` | 병합 재생성·기존 VAE 경로 실행을 위해 유지 권장 |
+| `model_cache/` | 삭제 가능하지만 다음 추론에서 모델 재다운로드 필요 |
+
+새 환경에서는 `sample30000_seed42/` 자체가 NPZ 하나인 최종 결과이므로 그대로 유지합니다.
+현재 서버의 combined 폴더와 새 코드의 출력은 파일명만 다르며 같은 배열 형식입니다.
+후속 코드에는 실제 보관한 폴더 경로를 전달하면 됩니다. 원본 결과를 삭제하기 전 기존에
+그 경로를 참조하는 분석 코드가 있다면 보관할 최종 결과 경로로 변경하세요.
+
 ## 공통 전체 결합 데이터 (기존 VAE 경로와 독립)
 
 프로젝트 루트에서 `python -m datasets.build_merged_data`를 실행하면
@@ -24,23 +154,22 @@
 ## 전체 데이터 / 표본 공용 임베딩 생성
 
 `build_embeddings.py`는 공통 결합 데이터 `datasets/data/merged/data.jsonl`을
-기본 입력으로 사용합니다. 전체 처리 중에는 한 배치만 메모리에 보관합니다.
+기본 입력으로 사용합니다. 모델 추론은 배치 단위로 수행하고, 저장할 벡터는 최대 `--shard-size`행씩 메모리에 모읍니다.
 `--sample-size 30000 --seed 42`를 추가하면 전체 원본에서 reservoir sampling으로
 표본을 선택합니다. 표본 모드는 선택된 레코드만 메모리에 보관합니다.
 
 ### 실행 환경
 
-이 컴퓨터에서는 기존 Anaconda의 numpy/pandas/CPU PyTorch를 읽어 쓰는 별도
-`.venv-embeddings`를 생성하고, transformers 관련 패키지는 해당 환경에 설치했습니다.
-기존 `.venv`와 VAE 환경은 수정하지 않았습니다. 일반적인 새 환경 설치 방법:
+Linux/Conda 환경은 위의 공유 실행 절차를 따르세요. Windows에서는 다음처럼
+별도 환경을 만들 수도 있습니다.
 
 ```powershell
 python -m venv .venv-embeddings
 .\.venv-embeddings\Scripts\python.exe -m pip install -r requirements-embeddings.txt
 ```
 
-GPU 실행에는 사용하는 GPU/드라이버에 맞는 CUDA PyTorch가 추가로 필요합니다.
-현재 이 컴퓨터의 PyTorch는 CPU 버전입니다. 아래 명령은 프로젝트 루트에서 실행합니다.
+GPU 실행은 CUDA를 지원하는 PyTorch와 호환 GPU/드라이버가 필요합니다.
+아래 명령은 프로젝트 루트에서 실행합니다.
 
 ### 모델별 구현
 
@@ -103,6 +232,9 @@ BERT는 최대 512토큰이므로 길이를 늘릴 수 없습니다. 다른 모�
 
 ### 결과와 후속 연결
 
+추론 단위 `--batch-size`와 저장 단위 `--shard-size`는 별개입니다.
+기본 저장 단위는 30,000행이므로 30,000개 표본은 NPZ 하나에 저장됩니다.
+메모리가 부족하면 `--shard-size`를 줄일 수 있습니다.
 각 `part-XXXXXX.npz`에 `embeddings`(float32), `source_positions`(원본
 `review_row_id`), `row_positions`(이번 선택 데이터 내 순번)을 저장합니다.
 같은 원본·seed·sample_size라면 기존 `load_raw_data`의 표본 순서와 일치합니다.
@@ -114,6 +246,18 @@ BERT는 최대 512토큰이므로 길이를 늘릴 수 없습니다. 다른 모�
 revision·라이브러리 버전·pooling·정규화·instruction 등 추론 설정을 기록합니다.
 성공적으로 모든 배치를 저장한 경우에만 `manifest.json`을 생성합니다.
 출력 폴더는 새 경로여야 하며 자동 덮어쓰기/중단 지점 재개는 지원하지 않습니다.
+
+작은 분할 파일을 재임베딩 없이 하나로 합치려면 다음을 실행합니다 (GPU 불필요).
+
+```bash
+python -m datasets.build_embeddings --merge-from datasets/data/embeddings/qwen/sample30000_seed42 --output-dir datasets/data/embeddings/qwen/sample30000_seed42_combined
+```
+
+새 폴더에 `embeddings.npz`, `config.json`, `manifest.json`을 저장합니다.
+원본 분할 파일은 유지하고, 저장한 벡터·원본 행 ID·결과 순번이 같은지 검증한 뒤
+완료 기록을 생성합니다. 모델·샘플링 설정을 보존하며, 기존 `iter_embedding_shards`에
+새 폴더 경로를 전달하면 합친 파일도 읽을 수 있습니다. 전체 벡터를 메모리에 모으므로
+30,000행 기준 CPU 메모리 2GB 정도를 확보하세요. 사전분포 생성은 수행하지 않습니다.
 
 ```python
 from datasets.build_embeddings import create_encoder, build_embeddings, iter_embedding_shards
@@ -149,23 +293,31 @@ Llama 공식 체크포인트는 현재 계정에서 401 접근 오류로 실제 
 검증하지 못했습니다. Llama 구조의 로컬 임의 가중치 테스트는 통과했습니다.
 전체 701,528행의 모델 임베딩 생성은 아직 실행하지 않았습니다.
 
-## 전체 다운로드와 30,000건 표본 저장
+## 전체 다운로드 → 전체 병합 → 임베딩 시 표본 추출
 
-프로젝트 루트에서 `python datasets/download_data.py`를 실행합니다.
-공식 Hugging Face 저장소의 전체 리뷰를 `data/All_Beauty.jsonl`로 저장한 뒤,
-시드 42로 표본을 뽑아 `data/All_Beauty_sample_30000_seed42.csv`로 저장합니다.
-이 CSV는 본문 원문이 아닌 파생 변수와 보조 식별자를 담은 실험용 표입니다.
-같은 이름의 JSON 보고서에 전체 행 수, 결측 수, 변수 목록, 원본 SHA-256을 기록합니다.
-다운로드가 완료된 원본은 재사용하고, 실패한 `.part` 다운로드는 다음 실행에서
-처음부터 다시 받습니다. 표본과 보고서는 재실행 시 같은 이름으로 갱신합니다.
-`--sample-size`, `--seed`로 표본 수와 시드를 변경할 수 있습니다.
-원본과 결과 데이터는 Git에서 제외합니다. 상품 정보는 이 명령에서 받지 않습니다.
+프로젝트 루트에서 다음 순서로 실행합니다.
 
-상품 다운로드와 결합까지 수행하려면 `python datasets/download_data.py --with-products`를
-실행합니다. 기존 리뷰 원본을 재사용하며 상품 원본을 `data/meta_All_Beauty.jsonl`로
-저장합니다. 동일 시드의 리뷰 표본에 매칭된 상품의 모든 필드를 붙여
-`All_Beauty_sample_30000_seed42_with_products.csv`와 JSON 보고서를 생성합니다.
-기존 리뷰 전용 표본 파일은 유지합니다. 보고서에는 상품 원본 해시와 매칭 건수도 기록합니다.
+```bash
+# 원본 리뷰와 상품 메타데이터 전체 다운로드 (표본 생성 없음)
+python datasets/download_data.py --with-products
+# 본문을 보존한 전체 병합 파일 datasets/data/merged/data.jsonl 생성
+python -m datasets.build_merged_data
+# 전체 병합 파일에서 seed 42로 30,000건을 추출하고 임베딩
+python -m datasets.build_embeddings --input-path merged/data.jsonl --model qwen --output-dir datasets/data/embeddings/qwen/sample30000 --sample-size 30000 --seed 42 --fields product_title title text --batch-size 8 --device cuda
+```
+
+다운로더는 `datasets/data/All_Beauty.jsonl`을 저장하고, `--with-products`를
+지정하면 `datasets/data/meta_All_Beauty.jsonl`도 저장합니다.
+완료된 원본은 재사용하고 실패한 `.part` 다운로드는 다음 실행에서 처음부터 다시 받습니다.
+다운로더의 `--sample-size`, `--seed` 옵션과 샘플 CSV/JSON 보고서 생성은 제거했습니다.
+표본 크기와 시드는 `build_embeddings`에 지정합니다. 이 단계에서 전체 병합 파일을
+reservoir sampling하며 리뷰 원문과 제품 정보를 함께 유지합니다.
+별도의 샘플 CSV/JSONL은 생성하지 않고 선택한 행의 임베딩과 원본 행 ID를 저장합니다.
+`--sample-size`를 생략하면 전체 데이터를 임베딩합니다. `--device cuda`는 GPU 할당 후 사용합니다.
+원본과 결과 데이터는 Git에서 제외합니다.
+
+기존 `All_Beauty_sample_30000_seed42_with_products.csv`와 같은 이름의 JSON 보고서는
+이 흐름에서 사용하지 않으므로 삭제할 수 있습니다. 원본 두 파일과 `merged/`는 유지하세요.
 
 `data/All_Beauty.jsonl`에 원본 리뷰 파일을 놓습니다. 상품 정보를 사용할 때는
 상품 원본 파일도 준비합니다. `.jsonl.gz`도 지원하며 자동 다운로드는 하지 않습니다.

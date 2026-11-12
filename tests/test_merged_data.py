@@ -40,7 +40,7 @@ class MergeTests(unittest.TestCase):
                                       fields=["title", "product_title", "product_features"],
                                       sample_size=2, batch_size=1)
             self.assertEqual(result["rows"], 2)
-            self.assertEqual(len(list(iter_embedding_shards(root / "embeddings"))), 2)
+            self.assertEqual(len(list(iter_embedding_shards(root / "embeddings"))), 1)
             legacy_after = load_raw_data(dict(review_path=reviews, product_path=products, sample_size=2))[0]
             self.assertTrue(legacy_before.equals(legacy_after))
             self.assertNotIn("text", legacy_after.columns)
