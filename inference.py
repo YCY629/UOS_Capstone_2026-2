@@ -59,7 +59,7 @@ def save_data(data, model_name):
     return output_path
 #%%
 def save_synthetic_eval_inputs(train_data, test_data, synthetic_data, model_name):
-    # 모델별 입력 폴더를 분리하여 서로 덮어쓰지 않도록 한다.
+    # 모델별 평가 데이터 저장 경로 설정
     output_dir = (
         Path(__file__).resolve().parent
         / "datasets/data/synthetic_eval"
@@ -75,7 +75,7 @@ def save_synthetic_eval_inputs(train_data, test_data, synthetic_data, model_name
 
 
 def run_synthetic_eval(output_dir, model_name=None):
-    # 교수님의 synthetic-eval 패키지는 기존 모델 환경과 분리해서 실행한다.
+    # Synthetic Eval 전용 Python 환경 설정
     output_dir = Path(output_dir).resolve()
     project_dir = Path(__file__).resolve().parent
     if sys.platform == "win32":
@@ -85,11 +85,11 @@ def run_synthetic_eval(output_dir, model_name=None):
 
     if not eval_python.is_file():
         raise FileNotFoundError(
-            f"Synthetic Eval용 Python이 없습니다: {eval_python}\n"
-            "학교 서버에서도 별도의 .venv_eval 환경을 준비해야 합니다."
+            f"Synthetic Eval 실행 환경을 찾을 수 없습니다: {eval_python}\n"
+            "프로젝트 경로에 .venv_eval 환경이 구성되어 있는지 확인하세요."
         )
 
-    # 별도 프로세스에는 CSV 파일을 전달한다. 평가 코드는 inference.py 내부에 유지한다.
+    # 평가 데이터를 별도 Python 프로세스에서 처리
     eval_code = r"""
 import pandas as pd
 from pathlib import Path
@@ -100,7 +100,7 @@ train = pd.read_csv(out / "train.csv")
 test = pd.read_csv(out / "test.csv")
 synthetic = pd.read_csv(out / "synthetic.csv")
 
-# AttributeDisclosure가 문자열 범주를 수치로 처리하려 하므로 같은 매핑을 사용한다.
+# 평가 입력의 범주형 변수에 동일한 수치 인코딩 적용
 category_mapping = {"All Beauty": 0, "Premium Beauty": 1}
 for df in (train, test, synthetic):
     df["product_category"] = df["product_category"].map(category_mapping)
@@ -156,13 +156,15 @@ def load_trained_model(model_name):
     model.eval()
 
     return model, checkpoint["metadata"]
+
+
 def get_args(debug=False):
     parser = argparse.ArgumentParser(description="Gaussian VAE / GMVAE inference and evaluation")
     parser.add_argument("--model", choices=["gaussian_vae", "gmvae"], default="gaussian_vae")
     parser.add_argument("--n-samples", type=int, default=1000)
     parser.add_argument(
         "--eval-max-rows", type=int, default=None,
-        help="시험 실행 시 평가 데이터의 각 집합에서 사용할 최대 행 수 (기본값: 전체)",
+        help="평가 데이터 집합별 최대 사용 행 수 (기본값: 전체)",
     )
     return parser.parse_args(args=[] if debug else None)
 
@@ -306,7 +308,7 @@ def evaluate_pcd(train_data, synthetic_data):
     return pcd_corr
 #%%
 def main():
-    args = get_args(debug=False)  # 명령줄 --model / --n-samples를 실제로 반영
+    args = get_args(debug=False)
     if args.n_samples <= 0:
         raise ValueError("--n-samples는 1 이상의 정수여야 합니다.")
     if args.eval_max_rows is not None and args.eval_max_rows < 6:
@@ -333,14 +335,13 @@ def evaluate_synthetic_data(synthetic_data, model_name, eval_max_rows=None):
     synthetic_data = synthetic_data[train_data.columns].copy()
 
     if eval_max_rows is not None:
-        # 시험 실행 시에는 세 집합 모두 고정 시드로 표본을 선택한다.
-        # 평가 보고서에는 표본 사용 여부와 표본 크기를 반드시 명시한다.
+        # 재현 가능한 평가를 위해 고정된 난수 시드로 표본 추출
         train_data = train_data.sample(n=min(eval_max_rows, len(train_data)), random_state=42).reset_index(drop=True)
         test_data = test_data.sample(n=min(eval_max_rows, len(test_data)), random_state=42).reset_index(drop=True)
         synthetic_data = synthetic_data.sample(n=min(eval_max_rows, len(synthetic_data)), random_state=42).reset_index(drop=True)
-        print(f"[시험 평가] Train={len(train_data)}, Test={len(test_data)}, Synthetic={len(synthetic_data)}")
+        print(f"[표본 평가] Train={len(train_data)}, Test={len(test_data)}, Synthetic={len(synthetic_data)}")
     else:
-        print("[전체 평가] 21,000행의 근접 이웃 계산은 메모리/시간이 많이 필요할 수 있습니다.")
+        print(f"[전체 평가] Train={len(train_data)}, Test={len(test_data)}, Synthetic={len(synthetic_data)}")
 
     if min(len(train_data), len(synthetic_data)) <= 5:
         raise ValueError("Coverage 평가에는 Train/Synthetic 데이터가 각각 최소 6행 필요합니다.")
@@ -350,7 +351,7 @@ def evaluate_synthetic_data(synthetic_data, model_name, eval_max_rows=None):
     clipped_coverage = evaluate_clipped_coverage(real_features, fake_features)
     pcd = evaluate_pcd(train_data, synthetic_data)
 
-    # 결과는 두 모델이 덮어쓰지 않도록 모델별 폴더에 보관한다.
+    # 모델별 평가 결과 저장
     output_dir = save_synthetic_eval_inputs(train_data, test_data, synthetic_data, model_name)
     results = {"Coverage": coverage, "Clipped Coverage": clipped_coverage, "PCD": pcd}
     pd.DataFrame([results]).to_csv(output_dir / "distance_pcd_results.csv", index=False, encoding="utf-8-sig")
