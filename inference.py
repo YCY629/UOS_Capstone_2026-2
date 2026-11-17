@@ -253,6 +253,10 @@ def evaluate_pcd(train_data, synthetic_data):
 
     categorical_features = preprocessor.categorical
 
+    for col in categorical_features:
+        train_data[col] = train_data[col].astype(object)
+        synthetic_data[col] = synthetic_data[col].astype(object)
+
     # 실제 데이터의 변수 간 연관성 계산
     true_asso = associations(
         train_data,
