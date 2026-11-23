@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from datasets.build_embeddings import (
+from datasets.embeddings import (
     build_embeddings, iter_reviews, iter_embedding_shards, merge_embedding_shards,
 )
 

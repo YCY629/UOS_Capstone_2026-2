@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from datasets.raw_data import build_merged_dataset, load_raw_data
-from datasets.build_embeddings import build_embeddings, iter_embedding_shards
+from datasets.embeddings import build_embeddings, iter_embedding_shards
 
 
 class MergeTests(unittest.TestCase):

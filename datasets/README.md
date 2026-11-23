@@ -1,5 +1,38 @@
 # Amazon Reviews 2023 실험 데이터
 
+## 코드 정리 기준과 실행 명령
+
+데이터 준비 코드는 역할별 네 모듈로 구분하고, 명령은 `python -m datasets`로 통일합니다.
+분포 자체의 수학적 정의와 학습 중 KL 계산은 `modules/llm_prior.py`에 둡니다.
+
+| 파일 | 담당 | 담당하지 않는 작업 |
+|---|---|---|
+| `raw_data.py` | 원본 다운로드, JSONL 읽기, 리뷰·제품 결합, 표본 추출·특성 생성 | 인코딩·스케일링 |
+| `preprocess.py` | train/validation/test 분리, train 기준 전처리 | 임베딩 |
+| `embeddings.py` | 텍스트 인코더, 리뷰 임베딩 생성·저장·결합 | 사전분포 생성 |
+| `priors.py` | rating별 비율 선택, 범주 평균, 사전분포 준비·예비 검증 | 임베딩 모델 구현·학습 루프 |
+| `__main__.py` | 아래 명령을 해당 모듈로 연결 | 데이터 처리 알고리즘 |
+
+`__init__.py`는 패키지 표시용입니다. 수동 탐색 코드는
+`notebooks/data_inspection/debug.py`에 두며, 데이터 결과는 계속 `datasets/data/`에 저장합니다.
+
+```text
+python -m datasets download --with-products    # 원본 받기
+python -m datasets merge                       # 전체 리뷰·제품 결합
+python -m datasets embed --help                # 실제 임베딩 / 임베딩 shard 결합
+python -m datasets prior select --help         # 30,000개에서 rating별 % 선택
+python -m datasets prior mock --help           # 모델 없이 가짜 벡터로 예비 검증
+python -m datasets prior finalize --help       # 실제 임베딩으로 rating 사전분포 생성
+python -m datasets categories --help           # 기존 train 전체 범주형 변수의 평균 임베딩
+python main.py --prepare-only                  # 기존 모델용 테이블 전처리
+```
+
+기존 `datasets.build_embeddings` import는 `datasets.embeddings`로,
+`datasets.build_category_embeddings`와 `datasets.rating_prior_pipeline` import는
+`datasets.priors`로 변경했습니다. 이전 파일명으로 실행하던 명령은 위 명령으로 바꿔야 합니다.
+기존 `category_embeddings`와 rating 전용 사전분포 준비 경로는 모두 `priors.py`에 보존합니다.
+아래의 전체 표본 임베딩 예시와 rating별 일부 임베딩 예시는 서로 다른 실험 경로입니다.
+
 ## 공유받은 사람이 실행할 순서 (Qwen 30,000개, Linux/Bash)
 
 `git pull`은 코드만 받습니다. `datasets/data/` 전체가 `.gitignore`에 포함되어 있어
@@ -26,8 +59,8 @@ python -m pip install -r requirements-embeddings.txt
 ### 2. 원본 다운로드와 전체 병합
 
 ```bash
-python datasets/download_data.py --with-products
-python -m datasets.build_merged_data
+python -m datasets download --with-products
+python -m datasets merge
 ```
 
 다운로드 폴더는 자동 생성됩니다. 이미 받은 원본은 재사용하며 샘플 CSV는 만들지 않습니다.
@@ -41,8 +74,8 @@ GPU를 할당받은 터미널에서 환경과 프로젝트 위치를 확인한 �
 ```bash
 conda activate capstone
 cd ~/UOS_Capstone_2026-2
-python -m datasets.build_embeddings --model qwen --device cuda --smoke-test
-python -m datasets.build_embeddings --input-path merged/data.jsonl --model qwen --sample-size 30000 --seed 42 --fields product_title title text --output-dir datasets/data/embeddings/qwen/sample30000_seed42 --batch-size 8 --device cuda
+python -m datasets embed --model qwen --device cuda --smoke-test
+python -m datasets embed --input-path merged/data.jsonl --model qwen --sample-size 30000 --seed 42 --fields product_title title text --output-dir datasets/data/embeddings/qwen/sample30000_seed42 --batch-size 8 --device cuda
 ```
 
 `smoke-test`에서 `shape: [2, 1024]`, `finite: true`를 확인합니다.
@@ -132,7 +165,7 @@ CHECK
 
 ## 공통 전체 결합 데이터 (기존 VAE 경로와 독립)
 
-프로젝트 루트에서 `python -m datasets.build_merged_data`를 실행하면
+프로젝트 루트에서 `python -m datasets merge`를 실행하면
 `raw_data.build_merged_dataset()`이 전체 리뷰와 상품 정보를 `parent_asin`으로
 다대일 left join하여 `datasets/data/merged/data.jsonl`에 저장합니다.
 상품은 임시 SQLite 색인으로 조회하며 리뷰를 한 건씩 저장합니다.
@@ -153,7 +186,7 @@ CHECK
 
 ## 전체 데이터 / 표본 공용 임베딩 생성
 
-`build_embeddings.py`는 공통 결합 데이터 `datasets/data/merged/data.jsonl`을
+`embeddings.py`는 공통 결합 데이터 `datasets/data/merged/data.jsonl`을
 기본 입력으로 사용합니다. 모델 추론은 배치 단위로 수행하고, 저장할 벡터는 최대 `--shard-size`행씩 메모리에 모읍니다.
 `--sample-size 30000 --seed 42`를 추가하면 전체 원본에서 reservoir sampling으로
 표본을 선택합니다. 표본 모드는 선택된 레코드만 메모리에 보관합니다.
@@ -205,14 +238,14 @@ BERT/Llama의 pooling은 이 프로젝트의 실험 설정입니다.
 
 ```powershell
 # 모델 로딩 및 실제 짧은 문장 2건 추론 검사 (데이터셋 결과를 저장하지 않음)
-.\.venv-embeddings\Scripts\python.exe -m datasets.build_embeddings --model bert --smoke-test
-.\.venv-embeddings\Scripts\python.exe -m datasets.build_embeddings --model qwen --smoke-test
-.\.venv-embeddings\Scripts\python.exe -m datasets.build_embeddings --model llama --smoke-test
+.\.venv-embeddings\Scripts\python.exe -m datasets embed --model bert --smoke-test
+.\.venv-embeddings\Scripts\python.exe -m datasets embed --model qwen --smoke-test
+.\.venv-embeddings\Scripts\python.exe -m datasets embed --model llama --smoke-test
 
 # 전체 데이터: 모델별 폴더에 저장
-.\.venv-embeddings\Scripts\python.exe -m datasets.build_embeddings --model bert --output-dir datasets/data/embeddings/bert/full --fields title text product_title product_features --batch-size 8
+.\.venv-embeddings\Scripts\python.exe -m datasets embed --model bert --output-dir datasets/data/embeddings/bert/full --fields title text product_title product_features --batch-size 8
 # 표본: 같은 코드에 sample-size 추가 (나머지 모델도 --model만 변경)
-.\.venv-embeddings\Scripts\python.exe -m datasets.build_embeddings --model qwen --output-dir datasets/data/embeddings/qwen/sample30000 --sample-size 30000 --seed 42 --fields title text product_title product_features --batch-size 8
+.\.venv-embeddings\Scripts\python.exe -m datasets embed --model qwen --output-dir datasets/data/embeddings/qwen/sample30000 --sample-size 30000 --seed 42 --fields title text product_title product_features --batch-size 8
 ```
 
 기본 입력 칼럼은 `title text`이며 `--fields`로 명시적으로 바꿀 수 있습니다.
@@ -250,7 +283,7 @@ revision·라이브러리 버전·pooling·정규화·instruction 등 추론 설
 작은 분할 파일을 재임베딩 없이 하나로 합치려면 다음을 실행합니다 (GPU 불필요).
 
 ```bash
-python -m datasets.build_embeddings --merge-from datasets/data/embeddings/qwen/sample30000_seed42 --output-dir datasets/data/embeddings/qwen/sample30000_seed42_combined
+python -m datasets embed --merge-from datasets/data/embeddings/qwen/sample30000_seed42 --output-dir datasets/data/embeddings/qwen/sample30000_seed42_combined
 ```
 
 새 폴더에 `embeddings.npz`, `config.json`, `manifest.json`을 저장합니다.
@@ -260,7 +293,7 @@ python -m datasets.build_embeddings --merge-from datasets/data/embeddings/qwen/s
 30,000행 기준 CPU 메모리 2GB 정도를 확보하세요. 사전분포 생성은 수행하지 않습니다.
 
 ```python
-from datasets.build_embeddings import create_encoder, build_embeddings, iter_embedding_shards
+from datasets.embeddings import create_encoder, build_embeddings, iter_embedding_shards
 
 encoder = create_encoder("bert", device="cpu", max_length=512)
 manifest = build_embeddings(
@@ -299,11 +332,11 @@ Llama 공식 체크포인트는 현재 계정에서 401 접근 오류로 실제 
 
 ```bash
 # 원본 리뷰와 상품 메타데이터 전체 다운로드 (표본 생성 없음)
-python datasets/download_data.py --with-products
+python -m datasets download --with-products
 # 본문을 보존한 전체 병합 파일 datasets/data/merged/data.jsonl 생성
-python -m datasets.build_merged_data
+python -m datasets merge
 # 전체 병합 파일에서 seed 42로 30,000건을 추출하고 임베딩
-python -m datasets.build_embeddings --input-path merged/data.jsonl --model qwen --output-dir datasets/data/embeddings/qwen/sample30000 --sample-size 30000 --seed 42 --fields product_title title text --batch-size 8 --device cuda
+python -m datasets embed --input-path merged/data.jsonl --model qwen --output-dir datasets/data/embeddings/qwen/sample30000 --sample-size 30000 --seed 42 --fields product_title title text --batch-size 8 --device cuda
 ```
 
 다운로더는 `datasets/data/All_Beauty.jsonl`을 저장하고, `--with-products`를
@@ -420,3 +453,31 @@ processor = joblib.load(root + "preprocessor.joblib")
 `main.py`는 현재 데이터 준비까지만 담당하며 `modules`를 호출하거나 수정하지
 않습니다. 팀 모델의 학습 인터페이스가 완성되면 위 배열과 스키마를 연결합니다.
 `--output-dir`로 결과 위치를 바꿀 수 있으며 같은 경로로 재실행하면 결과를 덮어씁니다.
+# Rating별 일부 리뷰로 사전분포 만들기
+
+`python -m datasets prior select`는 전체에서 30,000건을 reservoir 추출(seed 42)한 다음,
+각 rating 세그먼트 내부의 지정 비율만 임베딩 대상으로 선택합니다.
+`--percentages`의 다섯 값은 1~5점 순서이며 합이 100일 필요가 없습니다.
+선택 건수는 세그먼트 건수 × 비율을 올림합니다. 아래 10%는 점검용 예시입니다.
+
+```powershell
+python -m datasets prior select --selection-dir datasets/data/rating_preview_30000_seed42 --percentages 10 10 10 10 10
+python -m datasets prior mock --selection-dir datasets/data/rating_preview_30000_seed42 --output-dir datasets/data/rating_preview_30000_seed42/mock_prior
+```
+
+`selected.jsonl`은 실제 추출 리뷰이며 `selection.json`에 원본 정보·비율·개수·해시를 기록합니다.
+mock은 모델 다운로드 없이 결정적인 가짜 16차원 벡터로 평균/PCA/사전분포/KL/샘플링만 검증합니다.
+mock 결과는 의미 품질이나 학습 성능 검증에 사용할 수 없습니다.
+실제 임베딩이 가능해지면 같은 선택 파일에 대해 다음을 실행합니다.
+
+```powershell
+python -m datasets embed --input-path datasets/data/rating_preview_30000_seed42/selected.jsonl --model qwen --output-dir datasets/data/rating_preview_30000_seed42/real_embeddings
+python -m datasets prior finalize --selection-dir datasets/data/rating_preview_30000_seed42 --embeddings-dir datasets/data/rating_preview_30000_seed42/real_embeddings --output-dir datasets/data/rating_preview_30000_seed42/real_prior
+```
+
+출력의 `category_embeddings.npz`는 rating별 평균 리뷰 임베딩입니다.
+`rating_prior.npz`는 rating별 PCA 평균과 고정 표준편차 0.25,
+`rating_prior.pt`는 기존 CategoryPCAPrior의 state_dict입니다. 기존 출력은 덮어쓰지 않습니다.
+이 경로는 rating 토큰 전용이며, 모든 범주형 변수를 요구하는 기존 학습 입력을 대체하지 않습니다.
+현재는 전체 표본으로 흐름을 확인하는 탐색용 경로입니다. 평가 실험에 사용할 때는
+train/test를 먼저 나누고 train 안에서만 임베딩 대상과 사전분포를 만들어야 합니다.

@@ -9,11 +9,12 @@ Example::
     })
 
 Relative paths resolve against datasets/data, independently of the working
-directory. JSONL and gzip-compressed JSONL are supported. Downloads, train/test
+directory. JSONL and gzip-compressed JSONL are supported. Train/test
 splits, imputation, encoding, scaling and top-product grouping belong elsewhere.
 """
 
 import gzip
+import urllib.request
 import json
 import random
 import sqlite3
@@ -282,3 +283,39 @@ def load_raw_data(config):
         "missing_by_column": data.isna().sum().to_dict(),
     }
     return data, continuous, categorical, list(CONTINUOUS), "rating"
+
+
+# Source download helpers, shared by the unified CLI.
+URL = (
+    "https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023/"
+    "resolve/main/raw/review_categories/All_Beauty.jsonl?download=true"
+)
+
+PRODUCT_URL = (
+    "https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023/"
+    "resolve/main/raw/meta_categories/meta_All_Beauty.jsonl?download=true"
+)
+
+def download(destination, url=URL):
+    """Publish only a complete response; retain a partial file on failure."""
+    if destination.exists():
+        print(f"Using existing file: {destination}", flush=True)
+        return
+    partial = destination.with_suffix(".jsonl.part")
+    request = urllib.request.Request(url, headers={"User-Agent": "UOS-Capstone/1.0"})
+    with urllib.request.urlopen(request, timeout=120) as response:
+        expected = response.headers.get("Content-Length")
+        received = 0
+        next_report = 50 * 1024 * 1024
+        with partial.open("wb") as stream:
+            while chunk := response.read(1024 * 1024):
+                stream.write(chunk)
+                received += len(chunk)
+                if received >= next_report:
+                    print(f"Downloaded {received / 1024**2:.1f} MiB", flush=True)
+                    next_report += 50 * 1024 * 1024
+        if expected is not None and received != int(expected):
+            raise IOError(f"Incomplete download: {received}/{expected} bytes")
+    if not received:
+        raise IOError("Empty download")
+    partial.replace(destination)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from datasets.build_embeddings import create_encoder
+from datasets.embeddings import create_encoder
 
 
 @unittest.skipUnless(importlib.util.find_spec("transformers"), "requires embedding environment")
