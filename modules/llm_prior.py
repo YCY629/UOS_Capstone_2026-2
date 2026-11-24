@@ -12,27 +12,8 @@ Hybrid LLM 사전작업: 범주값 LLM 임베딩 → PCA(SVD) → 표준화 → 
 
 VAE 잠재변수와의 대응 (modules/gaussian_vae.py의 Tokenizer 순서)
   mu_z: [B, 1 + d_numerical + n_categorical, d_token] = [CLS] + 연속 변수 토큰 + 범주 변수 토큰
-
-범주 코드 정렬
-  M의 행은 전처리기(preprocessor.joblib)의 범주 코드 순서를 따른다: 변수 j의 코드 k(1..K_j)는
-  preprocessor.category_values[j][k-1]. 코드 0(unknown)은 학습에 없던 범주 자리라 N(0, I)를 쓴다.
-  범주 목록은 train split에서 정해진 것이므로 validation·test의 정보가 들어가지 않는다.
-  범주값 '이름'을 임베딩하므로 행(리뷰) 데이터는 PCA에 쓰이지 않는다.
-
-입력 임베딩 형식 (LLM 추론은 이 모듈에서 하지 않음)
-  .npz 파일: embeddings float [K, p], variables str [K], values str [K]
-            (values는 범주값을 문자열로 쓴 것: 5 → "5", True → "True", "All Beauty")
-  또는 dict: {변수 이름: {범주값: 벡터 [p]}}
-
-사용 예
-  raw = load_category_embeddings("datasets/data/category_embeddings.npz")
-  prior = CategoryPCAPrior.from_preprocessor(joblib.load(".../preprocessor.joblib"), d_token = 4).fit(raw)
-  kl = prior.kl(mu_z, logvar_z, x_cat)          # mu_z, logvar_z: 인코더 출력 그대로 ([CLS] 포함)
-  z  = prior.sample_z(x_cat)                    # 주어진 범주 코드에 대한 z ~ p(z | x_cat)  [B, 토큰 수, d_token]
-
-다음 단계 (연구원님 계획): σ를 변수별 분산 σ_j² = (1/d)·tr Cov(M_j)로 바꾼다.
-  variable_variances()가 이 값을 미리 계산해 보여준다 (지금은 사전분포에 쓰지 않음).
 """
+
 import math
 from pathlib import Path
 
@@ -132,7 +113,7 @@ class CategoryPCAPrior(nn.Module):
         signs = torch.sign(W.gather(0, W.abs().argmax(dim = 0, keepdim = True)))
         W = W * signs
         M = Ec @ W                                                       # 투영 [K, d]
-        scale = M.std(dim = 0, unbiased = True)                          # 열별 표준편차
+        scale = M.var(dim = 0, unbiased = True).mean().sqrt().expand(d)   # 대안: 값 하나
         if (scale <= 0).any():
             raise ValueError("투영 결과의 분산이 0인 축이 있습니다 (범주 임베딩이 서로 같음)")
         M = M / scale                                                    # 표준화: 열마다 분산 1
@@ -210,3 +191,124 @@ class CategoryPCAPrior(nn.Module):
                 "explained_variance_ratio": float(total_var[:self.d_token].sum() / total_var.sum()),
                 "mean_trace_cov_M": float(torch.cat(list(self.category_means().values())).var(dim = 0).mean()),
                 "variable_variances": self.variable_variances()}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 학습용 사전분포 파일: rating별 일부 리뷰 임베딩 → 전처리기 코드 순서의 μ, σ, π
+# ─────────────────────────────────────────────────────────────────────────────
+def _value_key(value):
+    """JSON의 5.0과 전처리기의 5를 같은 범주로 비교하기 위한 키"""
+    if isinstance(value, (bool, np.bool_)):
+        return str(bool(value))
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        return f"{float(value):g}"
+    return str(value)
+
+
+def build_variable_prior(selection_dir, embeddings_dir, prepared_dir, variable = "rating", d_token = 4,
+                         sigma = SIGMA, kappa = 0.0, train_only = True):
+    """선택 리뷰 임베딩 → 범주형 변수 하나(variable)의 학습용 사전분포 정보 (dict, torch.save로 저장)
+
+    selection_dir   python -m datasets prior select 결과 (selected.jsonl, selection.json)
+    embeddings_dir  python -m datasets embed 결과 (selected.jsonl을 임베딩한 것)
+    prepared_dir    main.py --prepare-only 결과 (train.npz, preprocessor.joblib, metadata.json)
+    train_only      True면 train 리뷰만 평균에 사용 (validation·test 누수 방지)"""
+    import json
+    import joblib
+    from datasets.embeddings import iter_embedding_shards
+    from datasets.priors import category_means
+    from datasets.raw_data import _records
+
+    selection, prepared = Path(selection_dir), Path(prepared_dir)
+    selected_path = selection / "selected.jsonl"
+    records = list(_records(selected_path))
+    report = json.loads((selection / "selection.json").read_text(encoding = "utf-8"))
+    metadata = json.loads((prepared / "metadata.json").read_text(encoding = "utf-8"))
+    preprocessor = joblib.load(prepared / "preprocessor.joblib")
+    train = np.load(prepared / "train.npz")
+
+    # 1. 임베딩 ↔ 선택 리뷰 대응 확인
+    manifest = json.loads((Path(embeddings_dir) / "manifest.json").read_text(encoding = "utf-8"))
+    if Path(manifest["source"]).resolve() != selected_path.resolve():
+        raise ValueError(f"임베딩이 이 선택 파일로 만들어지지 않았습니다: {manifest['source']}")
+    shards = list(iter_embedding_shards(embeddings_dir))
+    E = np.concatenate([s["embeddings"] for s in shards])
+    ids = np.concatenate([s["source_positions"] for s in shards])
+    if len(E) != len(records) or not np.array_equal(ids, [r["review_row_id"] for r in records]):
+        raise ValueError("임베딩 행과 선택 리뷰의 ID·순서가 다릅니다")
+
+    # 2. 선택 표본과 전처리 표본이 같은 3만 건인지 확인 (seed, 표본 크기)
+    config = metadata["config"]
+    if (report["sample_size"], report["seed"]) != (config["sample_size"], config["seed"]):
+        raise ValueError(f"선택({report['sample_size']}, seed {report['seed']})과 전처리"
+                         f"({config['sample_size']}, seed {config['seed']})의 표본 설정이 다릅니다")
+
+    # 3. 전처리기 코드 순서로 범주 코드 부여 (+ train 행은 train.npz의 코드와 일치하는지 검사)
+    if variable not in preprocessor.categorical:
+        raise ValueError(f"{variable}은 범주형 변수가 아닙니다: {preprocessor.categorical}")
+    column = preprocessor.categorical.index(variable)
+    values = list(preprocessor.category_values[variable])
+    code_of = {_value_key(v): code for code, v in enumerate(values, start = 1)}
+    train_row = {int(p): i for i, p in enumerate(train["row_positions"])}
+    keep, codes = [], []
+    for k, record in enumerate(records):
+        position = int(record["sample_position"])
+        if train_only and position not in train_row:
+            continue
+        code = code_of.get(_value_key(record.get(variable)))
+        if code is None:
+            raise ValueError(f"{variable} = {record.get(variable)}: 전처리기 범주 목록에 없습니다")
+        if position in train_row and int(train["x_cat"][train_row[position], column]) != code:
+            raise ValueError(f"표본 위치 {position}: 선택 리뷰와 train.npz의 {variable} 코드가 다릅니다")
+        keep.append(k)
+        codes.append(code)
+    keep, codes = np.array(keep), np.array(codes)[:, None]
+
+    # 4. 범주별 평균 → PCA → 표준화 → μ (CategoryPCAPrior와 같은 계산)
+    vectors, _, names, counts = category_means(E[keep], codes, np.arange(len(keep)), [variable],
+                                               {variable: values}, kappa)
+    prior = CategoryPCAPrior([variable], {variable: values}, d_numerical = 0, d_token = d_token, sigma = sigma)
+    prior.fit({variable: dict(zip(names, vectors))})
+    means = prior.category_means()[variable].float()                  # [K, d_token], 코드 1..K 순서
+
+    # 5. 생성용 범주 빈도 π: train 전체에서 (unknown 코드 0 제외)
+    freq = np.bincount(train["x_cat"][:, column], minlength = len(values) + 1)[1:].astype(np.float64)
+    return {
+        "variable": variable, "column": column, "values": [str(v) for v in values],
+        "d_numerical": int(metadata["num_continuous_features"]), "num_categories": list(metadata["num_categories"]),
+        "d_token": int(d_token), "sigma": float(sigma), "kappa": float(kappa), "train_only": bool(train_only),
+        "means": means, "frequencies": torch.tensor(freq / freq.sum(), dtype = torch.float32),
+        "counts": [int(c) for c in counts], "summary": prior.summary(),
+        "selection_dir": str(selection.resolve()), "embeddings_dir": str(Path(embeddings_dir).resolve()),
+    }
+
+
+def main():
+    import argparse
+    import json
+    parser = argparse.ArgumentParser(description = "rating별 선택 리뷰 임베딩 → 학습용 LLM 사전분포 파일")
+    parser.add_argument("--selection-dir", required = True)
+    parser.add_argument("--embeddings-dir", required = True)
+    parser.add_argument("--prepared-dir", default = "datasets/data/prepared")
+    parser.add_argument("--variable", default = "rating")
+    parser.add_argument("--d-token", type = int, default = 4, help = "VAE의 --d-token과 같아야 함")
+    parser.add_argument("--sigma", type = float, default = SIGMA)
+    parser.add_argument("--kappa", type = float, default = 0.0, help = "축소 추정 강도 (0 = 사용 안 함)")
+    parser.add_argument("--include-non-train", action = "store_true", help = "validation·test 리뷰도 평균에 사용 (탐색용)")
+    parser.add_argument("--output", default = None, help = "기본: <prepared-dir>/llm_<variable>_prior.pt")
+    args = parser.parse_args()
+
+    info = build_variable_prior(args.selection_dir, args.embeddings_dir, args.prepared_dir, args.variable,
+                                args.d_token, args.sigma, args.kappa, train_only = not args.include_non_train)
+    output = Path(args.output) if args.output else Path(args.prepared_dir) / f"llm_{args.variable}_prior.pt"
+    torch.save(info, output)
+    print(f"{args.variable}: 범주 {len(info['values'])}개, 평균에 쓴 리뷰 {sum(info['counts'])}건 "
+          f"(train만: {info['train_only']}), σ = {info['sigma']}")
+    for value, count, mu, pi in zip(info["values"], info["counts"], info["means"].tolist(), info["frequencies"].tolist()):
+        print(f"  코드 {info['values'].index(value) + 1} = {value:>6s}  리뷰 {count:5d}  π {pi:.3f}  μ {[round(x, 3) for x in mu]}")
+    print(json.dumps(info["summary"], ensure_ascii = False))
+    print(f"저장: {output}")
+
+
+if __name__ == "__main__":
+    main()

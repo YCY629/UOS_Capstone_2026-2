@@ -129,7 +129,8 @@ def load_trained_model(model_name):
 
 def get_args(debug=False):
     parser = argparse.ArgumentParser(description="Gaussian VAE / GMVAE / TabSyn inference and evaluation")
-    parser.add_argument("--model", choices=["gaussian_vae", "gmvae", "tabsyn"], default="gaussian_vae")
+    parser.add_argument("--model", choices=["gaussian_vae", "gmvae", "tabsyn", "gmvae_llm", "hybrid_llm"],
+                        default="gaussian_vae")
     parser.add_argument("--n-samples", type=int, default=1000)
     parser.add_argument(
         "--eval-max-rows", type=int, default=None,
