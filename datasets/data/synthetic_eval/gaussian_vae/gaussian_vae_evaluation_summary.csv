@@ -1,0 +1,21 @@
+﻿Evaluation,Metric,Value
+Diversity / Correlation,Coverage,0.858
+Diversity / Correlation,Clipped Coverage,0.6612
+Diversity / Correlation,PCD,0.7864
+Synthetic Eval,KL,0.045
+Synthetic Eval,GoF,0.0932
+Synthetic Eval,MMD,0.0342
+Synthetic Eval,CW,0.0552
+Synthetic Eval,alpha_precision,0.9276
+Synthetic Eval,beta_recall,0.4028
+Synthetic Eval,base_cls,0.556
+Synthetic Eval,syn_cls,0.5506
+Synthetic Eval,model_selection,0.9429
+Synthetic Eval,feature_selection,0.5622
+Synthetic Eval,Kanon_base,0.05
+Synthetic Eval,Kanon_syn,0.05
+Synthetic Eval,KMap,0.15
+Synthetic Eval,DCR_RS,0.0248
+Synthetic Eval,DCR_RR,0.024
+Synthetic Eval,DCR_SS,0.0237
+Synthetic Eval,AD,0.4733
