@@ -14,7 +14,7 @@ Reference:
 """
 #%%
 import math
-
+from pathlib import Path
 import torch
 import torch.nn as nn
 import torch.nn.init as nn_init
@@ -273,20 +273,68 @@ class Decoder(nn.Module):
         return recon_x_num, recon_x_logvar, recon_x_cat
 
 class Model_VAE(nn.Module):
-    def __init__(self, num_layers, d_numerical, categories, d_token, n_head = 1, factor = 32, bias = True):
+    def __init__(self, num_layers, d_numerical, categories, d_token, n_head = 1, factor = 32,
+                 bias = True, use_llm_prior = False, llm_prior_path = "datasets/data/prepared/llm_rating_prior.pt"):
         super(Model_VAE, self).__init__()
 
         self.encoder = Encoder(d_numerical, categories, num_layers, d_token, n_head = n_head, factor = factor, bias = bias)
         self.decoder = Decoder(d_numerical, categories, num_layers, d_token, n_head = n_head, factor = factor)
         self.d_token = d_token
         self.n_latent_tokens = d_numerical + len(categories)       # [CLS] 제외
+        self.use_llm_prior = use_llm_prior
+        self.llm_prior_path = llm_prior_path
+        self._x_cat = None
 
+        if self.use_llm_prior:
+            prior_path = Path(self.llm_prior_path)
+
+        # 상대경로라면 프로젝트 루트 기준으로 변환
+        if not prior_path.is_absolute():
+            prior_path = Path(__file__).resolve().parent.parent / prior_path
+
+        if not prior_path.is_file():
+            raise FileNotFoundError(
+                f"LLM Prior 파일이 없습니다: {prior_path}"
+            )
+
+        prior_info = torch.load(
+            prior_path,
+            map_location="cpu",
+            weights_only=True
+        )
+
+        self.register_buffer("llm_prior_means", prior_info["means"].float())
+        self.register_buffer("llm_prior_sigma", torch.tensor(float(prior_info["sigma"])))
+        self.register_buffer("llm_prior_frequencies", prior_info["frequencies"].float())
+        self.llm_prior_column = int(prior_info["column"])
+        self.llm_prior_token = d_numerical + self.llm_prior_column
+
+        if prior_info["d_token"] != self.d_token:
+            raise ValueError(
+                f"LLM Prior d_token({prior_info['d_token']})과 "
+                f"VAE d_token({self.d_token})이 일치하지 않습니다."
+            )
+        if list(prior_info["num_categories"]) != list(categories):
+            raise ValueError(
+                "LLM Prior와 Gaussian VAE의 범주형 변수 구성이 일치하지 않습니다."
+            )
+        if int(prior_info["d_numerical"]) != d_numerical:
+            raise ValueError(
+                "LLM Prior와 Gaussian VAE의 연속형 변수 개수가 일치하지 않습니다."
+            )
+        if not (0 <= self.llm_prior_column < len(categories)):
+            raise ValueError(
+                "LLM Prior의 범주형 변수 열 위치가 올바르지 않습니다."
+            )
     def reparameterize(self, mu, logvar):
         std = torch.exp(0.5 * logvar)
         eps = torch.randn_like(std)
         return mu + eps * std
 
     def forward(self, x_num, x_cat):
+        if self.use_llm_prior:
+            self._x_cat = x_cat
+        
         mu_z, logvar_z = self.encoder(x_num, x_cat)                 # 인코더 q(z|x)
         z = self.reparameterize(mu_z, logvar_z)
         recon_x_num, recon_x_logvar, recon_x_cat = self.decoder(z[:, 1:])   # 디코더 p(x|z). [CLS]는 쓰지 않는다
@@ -296,6 +344,13 @@ class Model_VAE(nn.Module):
     """ 사전분포 p(z): 표준정규 N(0, I) """
     def kl(self, mu_z, logvar_z):
         """KL(q(z|x) || N(0, I)). 행별 합의 배치 평균. [CLS] 토큰은 디코더가 쓰지 않으므로 제외"""
+        if self.use_llm_prior:
+            if self._x_cat is None or len(self._x_cat) != len(mu_z):
+                raise RuntimeError(
+                    "LLM Prior 사용 시 kl() 호출 전에 "
+                    "동일한 배치로 forward()를 실행해야 합니다."
+                )
+        
         mu, logvar = mu_z[:, 1:], logvar_z[:, 1:]
         return -0.5 * (1 + logvar - mu.pow(2) - logvar.exp()).sum(dim = (1, 2)).mean()
 
