@@ -288,44 +288,44 @@ class Model_VAE(nn.Module):
         if self.use_llm_prior:
             prior_path = Path(self.llm_prior_path)
 
-        # 상대경로라면 프로젝트 루트 기준으로 변환
-        if not prior_path.is_absolute():
-            prior_path = Path(__file__).resolve().parent.parent / prior_path
+            # 상대경로라면 프로젝트 루트 기준으로 변환
+            if not prior_path.is_absolute():
+                prior_path = Path(__file__).resolve().parent.parent / prior_path
 
-        if not prior_path.is_file():
-            raise FileNotFoundError(
-                f"LLM Prior 파일이 없습니다: {prior_path}"
+            if not prior_path.is_file():
+                raise FileNotFoundError(
+                    f"LLM Prior 파일이 없습니다: {prior_path}"
+                )
+
+            prior_info = torch.load(
+                prior_path,
+                map_location="cpu",
+                weights_only=True
             )
 
-        prior_info = torch.load(
-            prior_path,
-            map_location="cpu",
-            weights_only=True
-        )
+            self.register_buffer("llm_prior_means", prior_info["means"].float())
+            self.register_buffer("llm_prior_sigma", torch.tensor(float(prior_info["sigma"])))
+            self.register_buffer("llm_prior_frequencies", prior_info["frequencies"].float())
+            self.llm_prior_column = int(prior_info["column"])
+            self.llm_prior_token = d_numerical + self.llm_prior_column
 
-        self.register_buffer("llm_prior_means", prior_info["means"].float())
-        self.register_buffer("llm_prior_sigma", torch.tensor(float(prior_info["sigma"])))
-        self.register_buffer("llm_prior_frequencies", prior_info["frequencies"].float())
-        self.llm_prior_column = int(prior_info["column"])
-        self.llm_prior_token = d_numerical + self.llm_prior_column
-
-        if prior_info["d_token"] != self.d_token:
-            raise ValueError(
-                f"LLM Prior d_token({prior_info['d_token']})과 "
-                f"VAE d_token({self.d_token})이 일치하지 않습니다."
-            )
-        if list(prior_info["num_categories"]) != list(categories):
-            raise ValueError(
-                "LLM Prior와 Gaussian VAE의 범주형 변수 구성이 일치하지 않습니다."
-            )
-        if int(prior_info["d_numerical"]) != d_numerical:
-            raise ValueError(
-                "LLM Prior와 Gaussian VAE의 연속형 변수 개수가 일치하지 않습니다."
-            )
-        if not (0 <= self.llm_prior_column < len(categories)):
-            raise ValueError(
-                "LLM Prior의 범주형 변수 열 위치가 올바르지 않습니다."
-            )
+            if prior_info["d_token"] != self.d_token:
+                raise ValueError(
+                    f"LLM Prior d_token({prior_info['d_token']})과 "
+                    f"VAE d_token({self.d_token})이 일치하지 않습니다."
+                )
+            if list(prior_info["num_categories"]) != list(categories):
+                raise ValueError(
+                    "LLM Prior와 Gaussian VAE의 범주형 변수 구성이 일치하지 않습니다."
+                )
+            if int(prior_info["d_numerical"]) != d_numerical:
+                raise ValueError(
+                    "LLM Prior와 Gaussian VAE의 연속형 변수 개수가 일치하지 않습니다."
+                )
+            if not (0 <= self.llm_prior_column < len(categories)):
+                raise ValueError(
+                    "LLM Prior의 범주형 변수 열 위치가 올바르지 않습니다."
+                )
     def reparameterize(self, mu, logvar):
         std = torch.exp(0.5 * logvar)
         eps = torch.randn_like(std)
@@ -352,10 +352,49 @@ class Model_VAE(nn.Module):
                 )
         
         mu, logvar = mu_z[:, 1:], logvar_z[:, 1:]
+
+        if self.use_llm_prior:
+            codes = self._x_cat[:, self.llm_prior_column].long()
+
+            if ((codes < 0) | (codes > len(self.llm_prior_means))).any():
+                raise ValueError("LLM Prior의 범주 코드가 범위를 벗어났습니다.")
+
+            mu_p = torch.zeros_like(mu)
+            var_p = torch.ones_like(mu)
+
+            known = codes > 0
+
+            if known.any():
+                token = self.llm_prior_token
+                mu_p[known, token, :] = self.llm_prior_means[codes[known] - 1]
+                var_p[known, token, :] = self.llm_prior_sigma.square()
+
+            kl = 0.5 * (
+                torch.log(var_p)
+                - logvar
+                - 1
+                + (logvar.exp() + (mu - mu_p).pow(2)) / var_p
+            )
+
+            return kl.sum(dim=(1, 2)).mean()
+
         return -0.5 * (1 + logvar - mu.pow(2) - logvar.exp()).sum(dim = (1, 2)).mean()
 
     def sample_z(self, n):
         """z ~ N(0, I)  [n, 토큰 수, d_token]"""
+        if self.use_llm_prior:
+            codes = torch.multinomial(
+                self.llm_prior_frequencies, n, replacement=True
+            ) + 1
+            mu_p = self.llm_prior_means[codes - 1]
+            z = torch.randn(
+            n, self.n_latent_tokens, self.d_token,
+            device=mu_p.device
+            )
+            z[:, self.llm_prior_token, :] = (
+                mu_p + self.llm_prior_sigma * torch.randn_like(mu_p)
+            )
+            return z
         return torch.randn(n, self.n_latent_tokens, self.d_token, device = self.decoder.Reconstructor.weight.device)
 
     @torch.no_grad()
