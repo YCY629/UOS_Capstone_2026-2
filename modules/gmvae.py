@@ -337,6 +337,7 @@ class Model_GMVAE(nn.Module):
             x_num, x_logvar, x_cat = self.decoder(z)
             nums.append((x_num + torch.exp(0.5 * x_logvar) * torch.randn_like(x_num)).cpu())
             # 범주는 디코더가 준 확률분포 p(x|z)에서 뽑는다 (argmax를 쓰면 희귀 범주가 생성되지 않음)
-            cats.append(torch.stack([torch.multinomial(F.softmax(l, dim = -1), 1).squeeze(1)
+            # 코드 0(unknown)은 학습 데이터에 없는 자리이므로 후보에서 뺀다 (0번 칸 제외 후 +1, gaussian_vae와 같음)
+            cats.append(torch.stack([torch.multinomial(F.softmax(l[:, 1:], dim = -1), 1).squeeze(1) + 1
                                      for l in x_cat], dim = 1).cpu())
         return torch.cat(nums), torch.cat(cats)
