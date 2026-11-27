@@ -98,13 +98,18 @@ def run_synthetic_eval(output_dir, model_name=None):
     return output_dir / "synthetic_eval_results.csv"
 
 
-def load_trained_model(model_name):
+def load_trained_model(model_name, checkpoint_path=None):
     # 학습된 모델 파일 경로
-    checkpoint_path = (
-        Path(__file__).resolve().parent
-        / "datasets/data/checkpoints"
-        / f"{model_name}.pt"
-    )
+    if checkpoint_path is None:
+        checkpoint_path = (
+            Path(__file__).resolve().parent
+            / "datasets/data/checkpoints"
+            / f"{model_name}.pt"
+        )
+    else:
+        checkpoint_path = Path(checkpoint_path)
+        if not checkpoint_path.is_absolute():
+            checkpoint_path = Path(__file__).resolve().parent / checkpoint_path
 
     # 저장된 모델 정보 불러오기
     checkpoint = torch.load(
@@ -132,6 +137,8 @@ def get_args(debug=False):
     parser.add_argument("--model", choices=["gaussian_vae", "gmvae", "tabsyn", "gmvae_llm", "hybrid_llm"],
                         default="gaussian_vae")
     parser.add_argument("--n-samples", type=int, default=1000)
+    parser.add_argument("--checkpoint-path", default=None,
+                        help="불러올 모델 체크포인트 경로 (기본값: 기존 모델 경로)")
     parser.add_argument(
         "--eval-max-rows", type=int, default=None,
         help="평가 데이터 집합별 최대 사용 행 수 (기본값: 전체)",
@@ -288,7 +295,7 @@ def main():
     if args.eval_max_rows is not None and args.eval_max_rows < 6:
         raise ValueError("--eval-max-rows는 6 이상의 정수여야 합니다 (최근접 이웃 k=5).")
 
-    model, metadata = load_trained_model(args.model)
+    model, metadata = load_trained_model(args.model, args.checkpoint_path)
     x_num, x_cat = generate_data(model, args.n_samples)
     synthetic_data = restore_data(x_num, x_cat)
     output_path = save_data(synthetic_data, args.model)

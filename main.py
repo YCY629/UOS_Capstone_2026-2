@@ -51,6 +51,8 @@ def get_args():
     model.add_argument("--n-components", type=int, default=50, help="GMVAE 혼합 성분 수")
     model.add_argument("--dim-t", type=int, default=1024, help="TabSyn: Diffusion MLP 폭")
     model.add_argument("--num-steps", type=int, default=50, help="TabSyn: 생성 시 노이즈 제거 단계 수")
+    model.add_argument("--use-llm-prior", action="store_true",
+                    help="Gaussian VAE에서 Rating별 LLM Prior 사용")
     model.add_argument("--llm-prior-path", default="datasets/data/prepared/llm_rating_prior.pt",
                        help="gmvae_llm / hybrid_llm: python -m modules.llm_prior로 만든 사전분포 파일")
 

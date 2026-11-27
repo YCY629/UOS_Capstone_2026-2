@@ -78,9 +78,64 @@ def test_gaussian_llm_prior():
         assert torch.isfinite(x_num_fake).all()
 
         print("합성 데이터 생성 테스트 통과!")
+        checkpoint_path = Path(temp_dir) / "gaussian_llm_checkpoint.pt"
+        torch.save(model.state_dict(), checkpoint_path)
+        loaded_state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+        model.load_state_dict(loaded_state)
+        restored_model = Model_VAE(
+            num_layers=1,
+            d_numerical=4,
+            categories=[6, 3],
+            d_token=4,
+            use_llm_prior=True,
+            llm_prior_path=str(prior_path)
+        )
+        restored_model.load_state_dict(loaded_state)
+        for key, value in model.state_dict().items():
+            assert torch.equal(value, restored_model.state_dict()[key])
+
+        print("체크포인트 복원 검증 통과!")
+
+        from modules.train import build_model
+
+        built_model = build_model(
+            "gaussian_vae",
+            {"num_continuous_features": 4, "num_categories": [6, 3]},
+            {
+                "num_layers": 1,
+                "d_token": 4,
+                "use_llm_prior": True,
+                "llm_prior_path": str(prior_path),
+            },
+        )
+
+        assert built_model.use_llm_prior is True
+        assert torch.equal(built_model.llm_prior_means, means)
+
+        print("build_model LLM Prior 연결 테스트 통과!")
+        from modules.train import vae_loss
+
+        loss, nll_num, ce_cat, kl = vae_loss(
+            built_model, x_num, x_cat, beta=0.1
+        )
+
+        assert torch.isfinite(loss)
+        assert torch.isfinite(kl)
+
+        print("LLM Prior 학습 손실 계산 테스트 통과!")
+        optimizer = torch.optim.Adam(built_model.parameters(), lr=0.001)
+        before = built_model.encoder.Tokenizer.weight.detach().clone()
+
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+        after = built_model.encoder.Tokenizer.weight.detach().clone()
+        assert not torch.equal(before, after)
+        print("LLM Prior 가중치 업데이트 테스트 통과!")
 
         print("LLM Prior KL 테스트 통과!")
-        print("KL 값:", kl.item())
+        print("학습 손실 테스트 KL 값:", kl.item())
         print("sample_z 크기:", tuple(z.shape))
 
 
