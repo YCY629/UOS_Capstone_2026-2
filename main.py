@@ -53,6 +53,8 @@ def get_args():
     model.add_argument("--num-steps", type=int, default=50, help="TabSyn: 생성 시 노이즈 제거 단계 수")
     model.add_argument("--llm-prior-path", default="datasets/data/prepared/llm_rating_prior.pt",
                        help="gmvae_llm / hybrid_llm: python -m modules.llm_prior로 만든 사전분포 파일")
+    model.add_argument("--numeric-mse", action="store_true",
+                       help="hybrid_llm: 연속 변수 복원을 TabSyn과 같은 MSE로 학습 (디코더 σ = 1 고정)")
 
     train = parser.add_argument_group("train")
     train.add_argument("--epochs", type=int, default=100) # 추후 4,000으로 진행
