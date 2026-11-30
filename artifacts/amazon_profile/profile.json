@@ -1,0 +1,1127 @@
+{
+  "source_files": {
+    "reviews": "C:\\projects\\UOS_Capstone_2026-2\\datasets\\data\\All_Beauty.jsonl",
+    "products": "C:\\projects\\UOS_Capstone_2026-2\\datasets\\data\\meta_All_Beauty.jsonl"
+  },
+  "sample": {
+    "parent_asin": {
+      "rows": 30000,
+      "unique": 17566,
+      "singleton_categories": 13037,
+      "categories_le_5": 16973,
+      "category_singleton_pct": 74.22,
+      "rows_in_categories_le_5_pct": 77.81,
+      "median_count": 1.0,
+      "max_count": 99,
+      "categories_ge_10": 249,
+      "categories_ge_20": 46,
+      "categories_ge_50": 8,
+      "rows_in_categories_ge_10": 4238,
+      "top10_row_pct": 1.99
+    },
+    "user_id": {
+      "rows": 30000,
+      "unique": 29724,
+      "singleton_categories": 29492,
+      "categories_le_5": 29724,
+      "category_singleton_pct": 99.22,
+      "rows_in_categories_le_5_pct": 100.0,
+      "median_count": 1.0,
+      "max_count": 5,
+      "categories_ge_10": 0,
+      "categories_ge_20": 0,
+      "categories_ge_50": 0,
+      "rows_in_categories_ge_10": 0,
+      "top10_row_pct": 0.14
+    }
+  },
+  "train": {
+    "parent_asin": {
+      "rows": 21000,
+      "unique": 13369,
+      "singleton_categories": 10298,
+      "categories_le_5": 13014,
+      "category_singleton_pct": 77.03,
+      "rows_in_categories_le_5_pct": 82.44,
+      "median_count": 1,
+      "max_count": 76,
+      "categories_ge_10": 129,
+      "categories_ge_20": 26,
+      "categories_ge_50": 2,
+      "rows_in_categories_ge_10": 2069,
+      "top10_row_pct": 2.04
+    },
+    "user_id": {
+      "rows": 21000,
+      "unique": 20856,
+      "singleton_categories": 20732,
+      "categories_le_5": 20856,
+      "category_singleton_pct": 99.41,
+      "rows_in_categories_le_5_pct": 100.0,
+      "median_count": 1.0,
+      "max_count": 5,
+      "categories_ge_10": 0,
+      "categories_ge_20": 0,
+      "categories_ge_50": 0,
+      "rows_in_categories_ge_10": 0,
+      "top10_row_pct": 0.17
+    }
+  },
+  "split_overlap": {
+    "validation": {
+      "parent_asin": {
+        "rows": 3000,
+        "unseen_rows": 1496,
+        "unseen_row_pct": 49.87
+      },
+      "user_id": {
+        "rows": 3000,
+        "unseen_rows": 2954,
+        "unseen_row_pct": 98.47
+      }
+    },
+    "test": {
+      "parent_asin": {
+        "rows": 6000,
+        "unseen_rows": 2954,
+        "unseen_row_pct": 49.23
+      },
+      "user_id": {
+        "rows": 6000,
+        "unseen_rows": 5933,
+        "unseen_row_pct": 98.88
+      }
+    }
+  },
+  "full_reviews": {
+    "parent_asin": {
+      "rows": 701528,
+      "unique": 112565,
+      "singleton_categories": 47566,
+      "categories_le_5": 89699,
+      "category_singleton_pct": 42.26,
+      "rows_in_categories_le_5_pct": 24.25,
+      "median_count": 2,
+      "max_count": 1962,
+      "categories_ge_10": 13257,
+      "categories_ge_20": 6044,
+      "categories_ge_50": 1902,
+      "rows_in_categories_ge_10": 462262,
+      "top10_row_pct": 2.02
+    },
+    "asin": {
+      "rows": 701528,
+      "unique": 115709,
+      "singleton_categories": 48859,
+      "categories_le_5": 92171,
+      "category_singleton_pct": 42.23,
+      "rows_in_categories_le_5_pct": 24.94,
+      "median_count": 2,
+      "max_count": 1962,
+      "categories_ge_10": 13617,
+      "categories_ge_20": 6111,
+      "categories_ge_50": 1878,
+      "rows_in_categories_ge_10": 455218,
+      "top10_row_pct": 1.94
+    },
+    "user_id": {
+      "rows": 701528,
+      "unique": 631986,
+      "singleton_categories": 583553,
+      "categories_le_5": 630924,
+      "category_singleton_pct": 92.34,
+      "rows_in_categories_le_5_pct": 98.26,
+      "median_count": 1.0,
+      "max_count": 165,
+      "categories_ge_10": 330,
+      "categories_ge_20": 117,
+      "categories_ge_50": 19,
+      "rows_in_categories_ge_10": 7151,
+      "top10_row_pct": 0.14
+    },
+    "rating_counts": {
+      "5.0": 420726,
+      "4.0": 79381,
+      "1.0": 102080,
+      "3.0": 56307,
+      "2.0": 43034
+    },
+    "nonempty_text_pct": 99.9
+  },
+  "metadata": {
+    "total_records": 112590,
+    "sample_matched_products": 17566,
+    "sample_products": 17566,
+    "coverage": {
+      "all_products": {
+        "products": 112590,
+        "nonempty_pct": {
+          "title": 99.99,
+          "features": 15.43,
+          "description": 17.02,
+          "categories": 0.0,
+          "store": 89.93,
+          "price": 15.72,
+          "details": 95.99
+        }
+      },
+      "sample_products": {
+        "products": 17566,
+        "nonempty_pct": {
+          "title": 99.98,
+          "features": 21.01,
+          "description": 19.73,
+          "categories": 0.0,
+          "store": 91.53,
+          "price": 19.87,
+          "details": 97.44
+        }
+      },
+      "train_products": {
+        "products": 13369,
+        "nonempty_pct": {
+          "title": 99.99,
+          "features": 21.98,
+          "description": 20.26,
+          "categories": 0.0,
+          "store": 91.62,
+          "price": 20.47,
+          "details": 97.56
+        }
+      }
+    },
+    "sample_main_category_counts": {
+      "All Beauty": 17459,
+      "Premium Beauty": 107
+    },
+    "sample_unique_nonempty_store": 9093,
+    "sample_unique_nonempty_brand_in_details": 6921,
+    "sample_nonempty_category_paths": 0,
+    "sample_top_detail_keys": [
+      [
+        "Brand",
+        11769
+      ],
+      [
+        "Package Dimensions",
+        10854
+      ],
+      [
+        "UPC",
+        10258
+      ],
+      [
+        "Is Discontinued By Manufacturer",
+        7442
+      ],
+      [
+        "Item Form",
+        5795
+      ],
+      [
+        "Material",
+        4552
+      ],
+      [
+        "Product Dimensions",
+        4473
+      ],
+      [
+        "Manufacturer",
+        4169
+      ],
+      [
+        "Item model number",
+        3830
+      ],
+      [
+        "Unit Count",
+        3781
+      ],
+      [
+        "Hair Type",
+        3727
+      ],
+      [
+        "Age Range (Description)",
+        3522
+      ]
+    ],
+    "full_unique_store": 30765,
+    "rich_text_examples": [
+      {
+        "parent_asin": "B0BTLTVR1X",
+        "title": "Zydeco Chop Chop Cajun Seasoning Base, 8 Ounce Resealable Bags (Pack of Two - 1 Pound Total)",
+        "features": [
+          "All Natural blend of Dehydrated Onion, Dehydrated Garlic, Dehydrated Red and Green Bell Pepper, Dehydrated Celery, Dehydrated Green Onion, and Dehydrated Parsley flakes",
+          "No MSG, No Salt Added and Gluten Free. Pack of Two 8 Ounce resealable bags (1 Pound total)"
+        ],
+        "description": [
+          "Zydeco Chop Chop is a blend of Dehydrated Onion, Dehydrated Garlic, Dehydrated Red and Green Bell Pepper, Dehydrated Celery, Dehydrated Green Onion, and Dehydrated Parsley flakes. Created from a rich tradition rooted deep in Cajun culture, Zydeco Cho"
+        ],
+        "details_subset": {
+          "Manufacturer": "Zydeco Chop Chop"
+        }
+      },
+      {
+        "parent_asin": "B07KFGWC8S",
+        "title": "Amope PediMask Kit- 20 Minute Foot Mask to Rejuvenate and Soothe Your Feet with Blend of Moisturizers and Macadamia Oils for Baby Smooth Feet in Minutes (Pack of 3)",
+        "features": [
+          "FOOT MASK VALUE PACK: Amopé PediMask Value Pack is the perfect option to add to your foot care routine for healthy looking feet just after one use",
+          "RESULTS IN 20 MINUTES: The sock masks in this pack rejuvenate and soothe heels in just 20 minutes"
+        ],
+        "description": [
+          "Your feet go through so much every day and have never failed you, isn’t it time you show them some love? Amope PediMask aims at making your feet look and feel great with every step you take."
+        ],
+        "details_subset": {
+          "Brand": "Amope",
+          "Item Form": "Sheet",
+          "Skin Type": "All",
+          "Scent": "Macadamia",
+          "Manufacturer": "Reckitt Benckiser"
+        }
+      },
+      {
+        "parent_asin": "B0001HYJW2",
+        "title": "Philips Norelco T970 Accu-Vac Beard and Moustache Trimmer",
+        "features": [
+          "Stainless Steel Self Sharpening Blades offer lifetime precision cutting",
+          "Patented zoom lock locks into 9 different settings for your desired beard length"
+        ],
+        "description": [
+          "Product Description"
+        ],
+        "details_subset": {
+          "Manufacturer": "Philips Norelco"
+        }
+      }
+    ]
+  },
+  "sample_other_cardinalities": {
+    "helpful_vote": 67,
+    "review_length": 1283,
+    "title_length": 127,
+    "image_count": 16,
+    "rating": 5,
+    "verified_purchase": 2,
+    "review_year": 21,
+    "review_month": 12,
+    "product_category": 2,
+    "parent_asin": 17566,
+    "user_id": 29724
+  },
+  "sample_numeric": {
+    "helpful_vote": {
+      "zero_pct": 73.33,
+      "median": 0.0,
+      "max": 193.0
+    },
+    "review_length": {
+      "zero_pct": 0.01,
+      "median": 102.5,
+      "max": 9240.0
+    },
+    "image_count": {
+      "zero_pct": 91.59,
+      "median": 0.0,
+      "max": 20.0
+    }
+  },
+  "sample_rating_counts": {
+    "4": 3444,
+    "5": 17934,
+    "1": 4331,
+    "2": 1898,
+    "3": 2393
+  },
+  "store_train": {
+    "sample": {
+      "missing_rows": 2170,
+      "rows": 27830,
+      "unique": 9093,
+      "singleton_categories": 4918,
+      "categories_le_5": 8073,
+      "category_singleton_pct": 54.09,
+      "rows_in_categories_le_5_pct": 49.82,
+      "median_count": 1,
+      "max_count": 128,
+      "categories_ge_10": 519,
+      "categories_ge_20": 143,
+      "categories_ge_50": 29,
+      "rows_in_categories_ge_10": 10398,
+      "top10_row_pct": 3.44
+    },
+    "train": {
+      "missing_rows": 1531,
+      "rows": 19469,
+      "unique": 7422,
+      "singleton_categories": 4290,
+      "categories_le_5": 6747,
+      "category_singleton_pct": 57.8,
+      "rows_in_categories_le_5_pct": 57.13,
+      "median_count": 1.0,
+      "max_count": 94,
+      "categories_ge_10": 298,
+      "categories_ge_20": 86,
+      "categories_ge_50": 14,
+      "rows_in_categories_ge_10": 5639,
+      "top10_row_pct": 3.56
+    },
+    "validation": {
+      "missing_rows": 219,
+      "rows": 2781,
+      "unique": 2012,
+      "singleton_categories": 1606,
+      "categories_le_5": 1979,
+      "category_singleton_pct": 79.82,
+      "rows_in_categories_le_5_pct": 91.44,
+      "median_count": 1.0,
+      "max_count": 14,
+      "categories_ge_10": 3,
+      "categories_ge_20": 0,
+      "categories_ge_50": 0,
+      "rows_in_categories_ge_10": 35,
+      "top10_row_pct": 3.34
+    },
+    "test": {
+      "missing_rows": 420,
+      "rows": 5580,
+      "unique": 3365,
+      "singleton_categories": 2450,
+      "categories_le_5": 3257,
+      "category_singleton_pct": 72.81,
+      "rows_in_categories_le_5_pct": 81.9,
+      "median_count": 1,
+      "max_count": 30,
+      "categories_ge_10": 32,
+      "categories_ge_20": 4,
+      "categories_ge_50": 0,
+      "rows_in_categories_ge_10": 469,
+      "top10_row_pct": 3.62
+    },
+    "test_unseen_nonmissing_pct": 21.92
+  },
+  "brand_train": {
+    "sample": {
+      "missing_rows": 9499,
+      "rows": 20501,
+      "unique": 6921,
+      "singleton_categories": 3767,
+      "categories_le_5": 6165,
+      "category_singleton_pct": 54.43,
+      "rows_in_categories_le_5_pct": 51.36,
+      "median_count": 1,
+      "max_count": 102,
+      "categories_ge_10": 383,
+      "categories_ge_20": 97,
+      "categories_ge_50": 20,
+      "rows_in_categories_ge_10": 7323,
+      "top10_row_pct": 4.08
+    },
+    "train": {
+      "missing_rows": 6661,
+      "rows": 14339,
+      "unique": 5652,
+      "singleton_categories": 3303,
+      "categories_le_5": 5157,
+      "category_singleton_pct": 58.44,
+      "rows_in_categories_le_5_pct": 58.76,
+      "median_count": 1.0,
+      "max_count": 77,
+      "categories_ge_10": 223,
+      "categories_ge_20": 51,
+      "categories_ge_50": 9,
+      "rows_in_categories_ge_10": 3954,
+      "top10_row_pct": 4.16
+    },
+    "validation": {
+      "missing_rows": 951,
+      "rows": 2049,
+      "unique": 1512,
+      "singleton_categories": 1216,
+      "categories_le_5": 1495,
+      "category_singleton_pct": 80.42,
+      "rows_in_categories_le_5_pct": 93.85,
+      "median_count": 1.0,
+      "max_count": 11,
+      "categories_ge_10": 2,
+      "categories_ge_20": 0,
+      "categories_ge_50": 0,
+      "rows_in_categories_ge_10": 21,
+      "top10_row_pct": 4.05
+    },
+    "test": {
+      "missing_rows": 1887,
+      "rows": 4113,
+      "unique": 2544,
+      "singleton_categories": 1865,
+      "categories_le_5": 2476,
+      "category_singleton_pct": 73.31,
+      "rows_in_categories_le_5_pct": 84.59,
+      "median_count": 1.0,
+      "max_count": 23,
+      "categories_ge_10": 20,
+      "categories_ge_20": 5,
+      "categories_ge_50": 0,
+      "rows_in_categories_ge_10": 296,
+      "top10_row_pct": 4.45
+    },
+    "test_unseen_nonmissing_pct": 22.56
+  },
+  "real_examples": [
+    {
+      "parent_asin": "B012Q9NGE4",
+      "product_title": "Moroccan Argan Oil Shampoo, 8 Fl Oz - Smooths and Repairs - Sulfate Free - Natural - Imported from Morocco by Pure Body Naturals",
+      "store": "Pure Body Naturals",
+      "categories": [],
+      "brand": "Pure Body Naturals",
+      "features_excerpt": "",
+      "description_excerpt": "",
+      "review_counts": {
+        "full": 861,
+        "sample": 39,
+        "train": 22
+      },
+      "reviews": [
+        {
+          "rating": 1.0,
+          "title": "May Cause Tangles",
+          "text_excerpt": "This product did not work on my hair. My hair was extremely tangled after I shampooed my hair. It’s not for everyone."
+        },
+        {
+          "rating": 1.0,
+          "title": "That's not the shampoo I used to order",
+          "text_excerpt": "The last time I ordered this it came as a watery diluted version of the actual shampoo with a completely different looking bottle. Now switched to some other product."
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 5.0,
+          "title": "Not only is this shampoo organic and not loaded with sulfates and parabens but it has an amazing smell. Almost like a sweet ceda",
+          "text_excerpt": "I'm a bit of a hair product snob. Years of coloring has damaged my hair badly so I am very picky what I use on it.<br /><br />Not only is this shampoo organic and not loaded with sulfates and parabens but it has an amazing smell. Almost like a sweet cedar.<br /><br />The shampoo has a medium lather. I used 10 pumps as I have think and mid length ha",
+          "helpful_vote": 0,
+          "verified_purchase": false
+        },
+        {
+          "rating": 1.0,
+          "title": "If it seems too good to be true, it probably is",
+          "text_excerpt": "Lesson learned with this product. Too many 5 star reviews (1000's) should have been a clue.  I really hoped for the best with this product.  I have dry chemically processed hair that looks & feels healthy IF I use quality products. Quality (ex: Aveda) means I have to spend a lot of $$$ & th emoney saved with this product wasn't worth it.  My first ",
+          "helpful_vote": 7,
+          "verified_purchase": true
+        }
+      ]
+    },
+    {
+      "parent_asin": "B00YAFS3F0",
+      "product_title": "Chialstar Lip Gloss Stick Makeup Waterproof Velvet Matte 24 Full Color Lipstick and Chialstar Storage Bag (24pcs) by Chialstar",
+      "store": "Addis Pride Linen",
+      "categories": [],
+      "brand": "Addis Pride Linen",
+      "features_excerpt": "",
+      "description_excerpt": "",
+      "review_counts": {
+        "full": 100,
+        "sample": 3,
+        "train": 3
+      },
+      "reviews": [
+        {
+          "rating": 1.0,
+          "title": "One Star",
+          "text_excerpt": "we don't like it. it's bad"
+        },
+        {
+          "rating": 1.0,
+          "title": "Was beautiful until started coming off in middle of my lips",
+          "text_excerpt": "Just got these wore for first time for Valentine's Day so embarrassing it started cracking and coming off while at the restaurant then had to rush to bathroom and take off completely was not satisfied with this product"
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 1.0,
+          "title": "Not worth the money",
+          "text_excerpt": "The quality is not very good. You are much better off spending the money on a couple of shades you really like from a high end brand. I now have it on for more than half an hour and it is still uncomfortable if my lips touch each other. Plus these are more like small viles than actual lipstick.  If you are a make-up artist and need the variety thes",
+          "helpful_vote": 2,
+          "verified_purchase": true
+        },
+        {
+          "rating": 5.0,
+          "title": "I've been spending $12 for one lipstick something like this on a cancer site",
+          "text_excerpt": "OMG! I'm 61 + sure wish there would have had ANYTHING close to this. This is heaven. I've been spending $12 for one lipstick something like this on a cancer site. It's very drying so on the other end there's another lip applying thing to put a goopy, never drying gloss over it. Then after about an hr, your lips look cracked, even if not.<br /><br /",
+          "helpful_vote": 2,
+          "verified_purchase": true
+        }
+      ]
+    },
+    {
+      "parent_asin": "B005BZQHEC",
+      "product_title": "Gauge Gear Ear Stretching Balm | 10 ml Jar | Piercing Aftercare | Stretched or Damaged Skin Care | All Natural Moisturizing Salve w/Jojoba",
+      "store": "Gauge Gear",
+      "categories": [],
+      "brand": null,
+      "features_excerpt": "['LUBRICANT - Gauge Gear lubricates your skin while you stretch! Helps Insertion of Tapers and Plugs Double Flared/Oversized Plugs. Also perfect to restart a closed piercing with an earring', 'PIERCING AFTERCARE - Great for any new external piercing. Helps relieve the effects of a fresh piercing', 'ALL NATURAL INGREDIENTS - Jojoba Oil, Sweet Almond Oil, Tea Tree Oil, Wheat Germ Oil, Myrhh Oil and ",
+      "description_excerpt": "",
+      "review_counts": {
+        "full": 785,
+        "sample": 42,
+        "train": 24
+      },
+      "reviews": [
+        {
+          "rating": 3.0,
+          "title": "i prefer holey butter",
+          "text_excerpt": "this was the first cream/oil that i bought when stretching my ears, but then i soon after purchased holey butter and jojoba oil. this is a good balm, but i find it somewhat smothering to my skin and its harder to get onto your finger. like "
+        },
+        {
+          "rating": 3.0,
+          "title": "This is wonderful",
+          "text_excerpt": "The product itself is wonderful. It helped me stretch my ears and get rid of the smell, but the delivery was awful. It came 4 days past the expected delivery. I ordered my gauges at the exact same time I ordered this, and they came 3 days a"
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 5.0,
+          "title": "AMAZING",
+          "text_excerpt": "I have been gauging my ears since I was a kid of 17. I never used any sort of balm to stretch and it always hurt like crazy. I wasn't smart. I am now almost 24 and I have a set of half inch gauges on the bottom and now, 4G on the doubles above them. I used this balm to go from 6G to 4G literally five minutes ago and I have NEVER had an easier exper",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        },
+        {
+          "rating": 1.0,
+          "title": "Doesn't help!",
+          "text_excerpt": "Bought this for my husband so he could go up a size in his earrings. It didn't help at all. It made his fingers and ears so greasy the earrings just kept slipping out of his fingers.",
+          "helpful_vote": 2,
+          "verified_purchase": true
+        }
+      ]
+    },
+    {
+      "parent_asin": "B08B1PR9C7",
+      "product_title": "Poly Gel Nail Kit, opove Nail Builder Gel Extension Nail thickening Solution French Nail Art Equitment - 6 Colors 15ML",
+      "store": "opove",
+      "categories": [],
+      "brand": null,
+      "features_excerpt": "",
+      "description_excerpt": "",
+      "review_counts": {
+        "full": 756,
+        "sample": 36,
+        "train": 23
+      },
+      "reviews": [
+        {
+          "rating": 1.0,
+          "title": "It is not as simple as it seems.  Fingernails don't get hard, money thrown away",
+          "text_excerpt": "It is not as simple as it seems.  Fingernails don't get hard, money thrown away!"
+        },
+        {
+          "rating": 1.0,
+          "title": "Nail Kit Is A Failure!",
+          "text_excerpt": "This kit is trash. DO NOT BUY THIS! It’s a waste of money. The company - Opove - put a message inside the box that says if you write a review for the product and send them a message in social media, that you’ll get a free LED lamp. I did th"
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 5.0,
+          "title": "Check these nails out!",
+          "text_excerpt": "Never tried poly gel before, definitely not easy but worth it! Check out my nails in the photo, came out beautifully and they are very strong!",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        },
+        {
+          "rating": 1.0,
+          "title": "Don’t Buy",
+          "text_excerpt": "Was not happy with this product at all. They break easy and leaves quiet a bit of product under the nail.",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        }
+      ]
+    },
+    {
+      "parent_asin": "B01N4885PD",
+      "product_title": "Helen of Troy 1511 Brush Iron, White, 3/4 Inch Barrel",
+      "store": "Helen Of Troy",
+      "categories": [],
+      "brand": "Helen Of Troy",
+      "features_excerpt": "['Highest Quality Curling Irons available']",
+      "description_excerpt": "['Helen of Troy 1511 Brush Iron, White, 3/4 Inch Barrel']",
+      "review_counts": {
+        "full": 1037,
+        "sample": 44,
+        "train": 30
+      },
+      "reviews": [
+        {
+          "rating": 1.0,
+          "title": "Defective",
+          "text_excerpt": "Must have had a design flaw. My first one seemed to last forever. In no time, the brushes fell out or broke off.  A real let down."
+        },
+        {
+          "rating": 1.0,
+          "title": "I bought this several years ago as a backup to ...",
+          "text_excerpt": "I bought this several years ago as a backup to an earlier model. Well the old one finally died so I brought this one out. Brush handle is thicker and hard to rotate in hand. It is a lot hotter on high temp. and I started noticing hair damag"
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 1.0,
+          "title": "Don't waste your money",
+          "text_excerpt": "The bristles started breaking soon after purchase.  Don't waste your money.  I've had 3 of these and they all do the same.  I finally sprang for a professional version and although much more expensive, at least I don't have to throw it away so frequently.",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        },
+        {
+          "rating": 5.0,
+          "title": "Love this curling iron!",
+          "text_excerpt": "I used almost every brands but this one is the best.  I've been using Helen Of Troy curling iron for years because its last long time.  I usually on for over 30 minutes still it won't burn out quickly like other brands. Also temprature is just right for my fine hair. Just spring gets worn out after 2-3 years everyday using so I usually purchase ext",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        }
+      ]
+    }
+  ],
+  "full_product_frequency_options": {
+    "5": {
+      "products": 27533,
+      "reviews": 554708
+    },
+    "10": {
+      "products": 13257,
+      "reviews": 462262
+    },
+    "20": {
+      "products": 6044,
+      "reviews": 365702
+    },
+    "50": {
+      "products": 1902,
+      "reviews": 241730
+    },
+    "100": {
+      "products": 744,
+      "reviews": 163106
+    }
+  },
+  "semantic_fields": {
+    "full_products": {
+      "Brand": {
+        "unique_nonempty_values": 22961,
+        "missing_product_pct": 35.95,
+        "top5": [
+          [
+            "Bath & Body Works",
+            380
+          ],
+          [
+            "WILLBOND",
+            318
+          ],
+          [
+            "Hairro",
+            290
+          ],
+          [
+            "S-noilite",
+            286
+          ],
+          [
+            "Generic",
+            254
+          ]
+        ]
+      },
+      "Item Form": {
+        "unique_nonempty_values": 736,
+        "missing_product_pct": 71.19,
+        "top5": [
+          [
+            "Cream",
+            4272
+          ],
+          [
+            "Liquid",
+            3623
+          ],
+          [
+            "Gel",
+            3386
+          ],
+          [
+            "Pair",
+            1802
+          ],
+          [
+            "Powder",
+            1783
+          ]
+        ]
+      },
+      "Hair Type": {
+        "unique_nonempty_values": 1222,
+        "missing_product_pct": 76.27,
+        "top5": [
+          [
+            "Straight",
+            6938
+          ],
+          [
+            "Wavy",
+            4713
+          ],
+          [
+            "All",
+            4494
+          ],
+          [
+            "Curly",
+            3970
+          ],
+          [
+            "Wavy, Curly",
+            849
+          ]
+        ]
+      },
+      "Color": {
+        "unique_nonempty_values": 3138,
+        "missing_product_pct": 89.81,
+        "top5": [
+          [
+            "Black",
+            1695
+          ],
+          [
+            "black",
+            671
+          ],
+          [
+            "Pink",
+            508
+          ],
+          [
+            "White",
+            420
+          ],
+          [
+            "Blue",
+            352
+          ]
+        ]
+      },
+      "Skin Type": {
+        "unique_nonempty_values": 216,
+        "missing_product_pct": 89.83,
+        "top5": [
+          [
+            "All",
+            6297
+          ],
+          [
+            "Sensitive",
+            1648
+          ],
+          [
+            "Dry",
+            1617
+          ],
+          [
+            "Acne Prone",
+            414
+          ],
+          [
+            "Oily",
+            198
+          ]
+        ]
+      },
+      "Scent": {
+        "unique_nonempty_values": 2074,
+        "missing_product_pct": 92.51,
+        "top5": [
+          [
+            "Unscented",
+            755
+          ],
+          [
+            "Aloe",
+            486
+          ],
+          [
+            "Coconut",
+            480
+          ],
+          [
+            "Fresh",
+            380
+          ],
+          [
+            "Lavender",
+            311
+          ]
+        ]
+      },
+      "Material": {
+        "unique_nonempty_values": 1387,
+        "missing_product_pct": 72.52,
+        "top5": [
+          [
+            "Human Hair",
+            8689
+          ],
+          [
+            "Synthetic",
+            4597
+          ],
+          [
+            "Plastic",
+            1774
+          ],
+          [
+            "Acrylic",
+            1426
+          ],
+          [
+            "Human",
+            976
+          ]
+        ]
+      },
+      "Manufacturer": {
+        "unique_nonempty_values": 11258,
+        "missing_product_pct": 82.41,
+        "top5": [
+          [
+            "VAGA",
+            95
+          ],
+          [
+            "CleveAid",
+            95
+          ],
+          [
+            "Philips Norelco",
+            76
+          ],
+          [
+            "USA",
+            72
+          ],
+          [
+            "Supportiback",
+            68
+          ]
+        ]
+      }
+    },
+    "sample_products": {
+      "Brand": {
+        "unique_nonempty_values": 6921,
+        "missing_product_pct": 33.0,
+        "top5": [
+          [
+            "Bath & Body Works",
+            68
+          ],
+          [
+            "WILLBOND",
+            54
+          ],
+          [
+            "YMHPRIDE",
+            51
+          ],
+          [
+            "AVON",
+            44
+          ],
+          [
+            "KISS",
+            37
+          ]
+        ]
+      },
+      "Item Form": {
+        "unique_nonempty_values": 284,
+        "missing_product_pct": 67.01,
+        "top5": [
+          [
+            "Cream",
+            716
+          ],
+          [
+            "Liquid",
+            701
+          ],
+          [
+            "Gel",
+            570
+          ],
+          [
+            "Pair",
+            375
+          ],
+          [
+            "Powder",
+            337
+          ]
+        ]
+      },
+      "Hair Type": {
+        "unique_nonempty_values": 368,
+        "missing_product_pct": 78.78,
+        "top5": [
+          [
+            "All",
+            872
+          ],
+          [
+            "Straight",
+            734
+          ],
+          [
+            "Curly",
+            536
+          ],
+          [
+            "Wavy",
+            517
+          ],
+          [
+            "Wavy, Curly",
+            126
+          ]
+        ]
+      },
+      "Color": {
+        "unique_nonempty_values": 830,
+        "missing_product_pct": 87.32,
+        "top5": [
+          [
+            "Black",
+            367
+          ],
+          [
+            "White",
+            101
+          ],
+          [
+            "Pink",
+            91
+          ],
+          [
+            "black",
+            89
+          ],
+          [
+            "Blue",
+            69
+          ]
+        ]
+      },
+      "Skin Type": {
+        "unique_nonempty_values": 92,
+        "missing_product_pct": 88.43,
+        "top5": [
+          [
+            "All",
+            1102
+          ],
+          [
+            "Sensitive",
+            317
+          ],
+          [
+            "Dry",
+            273
+          ],
+          [
+            "Acne Prone",
+            69
+          ],
+          [
+            "Oily",
+            37
+          ]
+        ]
+      },
+      "Scent": {
+        "unique_nonempty_values": 534,
+        "missing_product_pct": 90.98,
+        "top5": [
+          [
+            "Unscented",
+            172
+          ],
+          [
+            "Coconut",
+            101
+          ],
+          [
+            "Aloe",
+            85
+          ],
+          [
+            "Lavender",
+            63
+          ],
+          [
+            "Fresh",
+            57
+          ]
+        ]
+      },
+      "Material": {
+        "unique_nonempty_values": 494,
+        "missing_product_pct": 74.09,
+        "top5": [
+          [
+            "Human Hair",
+            885
+          ],
+          [
+            "Synthetic",
+            590
+          ],
+          [
+            "Plastic",
+            328
+          ],
+          [
+            "Acrylic",
+            218
+          ],
+          [
+            "Metal",
+            165
+          ]
+        ]
+      },
+      "Manufacturer": {
+        "unique_nonempty_values": 3200,
+        "missing_product_pct": 76.27,
+        "top5": [
+          [
+            "Philips Norelco",
+            39
+          ],
+          [
+            "USA",
+            15
+          ],
+          [
+            "Hittime",
+            14
+          ],
+          [
+            "Oral-B",
+            14
+          ],
+          [
+            "MoYo Natural Labs",
+            12
+          ]
+        ]
+      }
+    }
+  }
+}

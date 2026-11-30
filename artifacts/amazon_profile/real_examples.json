@@ -1,0 +1,262 @@
+{
+  "product_examples": [
+    {
+      "parent_asin": "B012Q9NGE4",
+      "product_title": "Moroccan Argan Oil Shampoo, 8 Fl Oz - Smooths and Repairs - Sulfate Free - Natural - Imported from Morocco by Pure Body Naturals",
+      "store": "Pure Body Naturals",
+      "categories": [],
+      "brand": "Pure Body Naturals",
+      "features_excerpt": "",
+      "description_excerpt": "",
+      "review_counts": {
+        "full": 861,
+        "sample": 39,
+        "train": 22
+      },
+      "reviews": [
+        {
+          "rating": 1.0,
+          "title": "May Cause Tangles",
+          "text_excerpt": "This product did not work on my hair. My hair was extremely tangled after I shampooed my hair. It’s not for everyone."
+        },
+        {
+          "rating": 1.0,
+          "title": "That's not the shampoo I used to order",
+          "text_excerpt": "The last time I ordered this it came as a watery diluted version of the actual shampoo with a completely different looking bottle. Now switched to some other product."
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 5.0,
+          "title": "Not only is this shampoo organic and not loaded with sulfates and parabens but it has an amazing smell. Almost like a sweet ceda",
+          "text_excerpt": "I'm a bit of a hair product snob. Years of coloring has damaged my hair badly so I am very picky what I use on it.<br /><br />Not only is this shampoo organic and not loaded with sulfates and parabens but it has an amazing smell. Almost like a sweet cedar.<br /><br />The shampoo has a medium lather. I used 10 pumps as I have think and mid length ha",
+          "helpful_vote": 0,
+          "verified_purchase": false
+        },
+        {
+          "rating": 1.0,
+          "title": "If it seems too good to be true, it probably is",
+          "text_excerpt": "Lesson learned with this product. Too many 5 star reviews (1000's) should have been a clue.  I really hoped for the best with this product.  I have dry chemically processed hair that looks & feels healthy IF I use quality products. Quality (ex: Aveda) means I have to spend a lot of $$$ & th emoney saved with this product wasn't worth it.  My first ",
+          "helpful_vote": 7,
+          "verified_purchase": true
+        }
+      ]
+    },
+    {
+      "parent_asin": "B00YAFS3F0",
+      "product_title": "Chialstar Lip Gloss Stick Makeup Waterproof Velvet Matte 24 Full Color Lipstick and Chialstar Storage Bag (24pcs) by Chialstar",
+      "store": "Addis Pride Linen",
+      "categories": [],
+      "brand": "Addis Pride Linen",
+      "features_excerpt": "",
+      "description_excerpt": "",
+      "review_counts": {
+        "full": 100,
+        "sample": 3,
+        "train": 3
+      },
+      "reviews": [
+        {
+          "rating": 1.0,
+          "title": "One Star",
+          "text_excerpt": "we don't like it. it's bad"
+        },
+        {
+          "rating": 1.0,
+          "title": "Was beautiful until started coming off in middle of my lips",
+          "text_excerpt": "Just got these wore for first time for Valentine's Day so embarrassing it started cracking and coming off while at the restaurant then had to rush to bathroom and take off completely was not satisfied with this product"
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 1.0,
+          "title": "Not worth the money",
+          "text_excerpt": "The quality is not very good. You are much better off spending the money on a couple of shades you really like from a high end brand. I now have it on for more than half an hour and it is still uncomfortable if my lips touch each other. Plus these are more like small viles than actual lipstick.  If you are a make-up artist and need the variety thes",
+          "helpful_vote": 2,
+          "verified_purchase": true
+        },
+        {
+          "rating": 5.0,
+          "title": "I've been spending $12 for one lipstick something like this on a cancer site",
+          "text_excerpt": "OMG! I'm 61 + sure wish there would have had ANYTHING close to this. This is heaven. I've been spending $12 for one lipstick something like this on a cancer site. It's very drying so on the other end there's another lip applying thing to put a goopy, never drying gloss over it. Then after about an hr, your lips look cracked, even if not.<br /><br /",
+          "helpful_vote": 2,
+          "verified_purchase": true
+        }
+      ]
+    },
+    {
+      "parent_asin": "B005BZQHEC",
+      "product_title": "Gauge Gear Ear Stretching Balm | 10 ml Jar | Piercing Aftercare | Stretched or Damaged Skin Care | All Natural Moisturizing Salve w/Jojoba",
+      "store": "Gauge Gear",
+      "categories": [],
+      "brand": null,
+      "features_excerpt": "['LUBRICANT - Gauge Gear lubricates your skin while you stretch! Helps Insertion of Tapers and Plugs Double Flared/Oversized Plugs. Also perfect to restart a closed piercing with an earring', 'PIERCING AFTERCARE - Great for any new external piercing. Helps relieve the effects of a fresh piercing', 'ALL NATURAL INGREDIENTS - Jojoba Oil, Sweet Almond Oil, Tea Tree Oil, Wheat Germ Oil, Myrhh Oil and ",
+      "description_excerpt": "",
+      "review_counts": {
+        "full": 785,
+        "sample": 42,
+        "train": 24
+      },
+      "reviews": [
+        {
+          "rating": 3.0,
+          "title": "i prefer holey butter",
+          "text_excerpt": "this was the first cream/oil that i bought when stretching my ears, but then i soon after purchased holey butter and jojoba oil. this is a good balm, but i find it somewhat smothering to my skin and its harder to get onto your finger. like "
+        },
+        {
+          "rating": 3.0,
+          "title": "This is wonderful",
+          "text_excerpt": "The product itself is wonderful. It helped me stretch my ears and get rid of the smell, but the delivery was awful. It came 4 days past the expected delivery. I ordered my gauges at the exact same time I ordered this, and they came 3 days a"
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 5.0,
+          "title": "AMAZING",
+          "text_excerpt": "I have been gauging my ears since I was a kid of 17. I never used any sort of balm to stretch and it always hurt like crazy. I wasn't smart. I am now almost 24 and I have a set of half inch gauges on the bottom and now, 4G on the doubles above them. I used this balm to go from 6G to 4G literally five minutes ago and I have NEVER had an easier exper",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        },
+        {
+          "rating": 1.0,
+          "title": "Doesn't help!",
+          "text_excerpt": "Bought this for my husband so he could go up a size in his earrings. It didn't help at all. It made his fingers and ears so greasy the earrings just kept slipping out of his fingers.",
+          "helpful_vote": 2,
+          "verified_purchase": true
+        }
+      ]
+    },
+    {
+      "parent_asin": "B08B1PR9C7",
+      "product_title": "Poly Gel Nail Kit, opove Nail Builder Gel Extension Nail thickening Solution French Nail Art Equitment - 6 Colors 15ML",
+      "store": "opove",
+      "categories": [],
+      "brand": null,
+      "features_excerpt": "",
+      "description_excerpt": "",
+      "review_counts": {
+        "full": 756,
+        "sample": 36,
+        "train": 23
+      },
+      "reviews": [
+        {
+          "rating": 1.0,
+          "title": "It is not as simple as it seems.  Fingernails don't get hard, money thrown away",
+          "text_excerpt": "It is not as simple as it seems.  Fingernails don't get hard, money thrown away!"
+        },
+        {
+          "rating": 1.0,
+          "title": "Nail Kit Is A Failure!",
+          "text_excerpt": "This kit is trash. DO NOT BUY THIS! It’s a waste of money. The company - Opove - put a message inside the box that says if you write a review for the product and send them a message in social media, that you’ll get a free LED lamp. I did th"
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 5.0,
+          "title": "Check these nails out!",
+          "text_excerpt": "Never tried poly gel before, definitely not easy but worth it! Check out my nails in the photo, came out beautifully and they are very strong!",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        },
+        {
+          "rating": 1.0,
+          "title": "Don’t Buy",
+          "text_excerpt": "Was not happy with this product at all. They break easy and leaves quiet a bit of product under the nail.",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        }
+      ]
+    },
+    {
+      "parent_asin": "B01N4885PD",
+      "product_title": "Helen of Troy 1511 Brush Iron, White, 3/4 Inch Barrel",
+      "store": "Helen Of Troy",
+      "categories": [],
+      "brand": "Helen Of Troy",
+      "features_excerpt": "['Highest Quality Curling Irons available']",
+      "description_excerpt": "['Helen of Troy 1511 Brush Iron, White, 3/4 Inch Barrel']",
+      "review_counts": {
+        "full": 1037,
+        "sample": 44,
+        "train": 30
+      },
+      "reviews": [
+        {
+          "rating": 1.0,
+          "title": "Defective",
+          "text_excerpt": "Must have had a design flaw. My first one seemed to last forever. In no time, the brushes fell out or broke off.  A real let down."
+        },
+        {
+          "rating": 1.0,
+          "title": "I bought this several years ago as a backup to ...",
+          "text_excerpt": "I bought this several years ago as a backup to an earlier model. Well the old one finally died so I brought this one out. Brush handle is thicker and hard to rotate in hand. It is a lot hotter on high temp. and I started noticing hair damag"
+        }
+      ],
+      "raw_corpus_review_examples": [
+        {
+          "rating": 1.0,
+          "title": "Don't waste your money",
+          "text_excerpt": "The bristles started breaking soon after purchase.  Don't waste your money.  I've had 3 of these and they all do the same.  I finally sprang for a professional version and although much more expensive, at least I don't have to throw it away so frequently.",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        },
+        {
+          "rating": 5.0,
+          "title": "Love this curling iron!",
+          "text_excerpt": "I used almost every brands but this one is the best.  I've been using Helen Of Troy curling iron for years because its last long time.  I usually on for over 30 minutes still it won't burn out quickly like other brands. Also temprature is just right for my fine hair. Just spring gets worn out after 2-3 years everyday using so I usually purchase ext",
+          "helpful_vote": 0,
+          "verified_purchase": true
+        }
+      ]
+    }
+  ],
+  "rich_text_examples": [
+    {
+      "parent_asin": "B0BTLTVR1X",
+      "title": "Zydeco Chop Chop Cajun Seasoning Base, 8 Ounce Resealable Bags (Pack of Two - 1 Pound Total)",
+      "features": [
+        "All Natural blend of Dehydrated Onion, Dehydrated Garlic, Dehydrated Red and Green Bell Pepper, Dehydrated Celery, Dehydrated Green Onion, and Dehydrated Parsley flakes",
+        "No MSG, No Salt Added and Gluten Free. Pack of Two 8 Ounce resealable bags (1 Pound total)"
+      ],
+      "description": [
+        "Zydeco Chop Chop is a blend of Dehydrated Onion, Dehydrated Garlic, Dehydrated Red and Green Bell Pepper, Dehydrated Celery, Dehydrated Green Onion, and Dehydrated Parsley flakes. Created from a rich tradition rooted deep in Cajun culture, Zydeco Cho"
+      ],
+      "details_subset": {
+        "Manufacturer": "Zydeco Chop Chop"
+      }
+    },
+    {
+      "parent_asin": "B07KFGWC8S",
+      "title": "Amope PediMask Kit- 20 Minute Foot Mask to Rejuvenate and Soothe Your Feet with Blend of Moisturizers and Macadamia Oils for Baby Smooth Feet in Minutes (Pack of 3)",
+      "features": [
+        "FOOT MASK VALUE PACK: Amopé PediMask Value Pack is the perfect option to add to your foot care routine for healthy looking feet just after one use",
+        "RESULTS IN 20 MINUTES: The sock masks in this pack rejuvenate and soothe heels in just 20 minutes"
+      ],
+      "description": [
+        "Your feet go through so much every day and have never failed you, isn’t it time you show them some love? Amope PediMask aims at making your feet look and feel great with every step you take."
+      ],
+      "details_subset": {
+        "Brand": "Amope",
+        "Item Form": "Sheet",
+        "Skin Type": "All",
+        "Scent": "Macadamia",
+        "Manufacturer": "Reckitt Benckiser"
+      }
+    },
+    {
+      "parent_asin": "B0001HYJW2",
+      "title": "Philips Norelco T970 Accu-Vac Beard and Moustache Trimmer",
+      "features": [
+        "Stainless Steel Self Sharpening Blades offer lifetime precision cutting",
+        "Patented zoom lock locks into 9 different settings for your desired beard length"
+      ],
+      "description": [
+        "Product Description"
+      ],
+      "details_subset": {
+        "Manufacturer": "Philips Norelco"
+      }
+    }
+  ]
+}
