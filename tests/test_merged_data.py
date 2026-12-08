@@ -1,15 +1,32 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
 
-from datasets.raw_data import build_merged_dataset, load_raw_data
+from datasets.raw_data import build_merged_dataset, load_raw_data, _resolve_path
 from datasets.embeddings import build_embeddings, iter_embedding_shards
 
 
 class MergeTests(unittest.TestCase):
+    def test_input_paths_accept_data_relative_and_project_prefixed_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory) / "datasets" / "data"
+            source = data_dir / "products_sample" / "products.jsonl"
+            source.parent.mkdir(parents=True)
+            source.write_text('{"product_title":"example"}', encoding="utf-8")
+            with patch("datasets.raw_data.DATA_DIR", data_dir):
+                for value in (source, "products_sample/products.jsonl",
+                              "datasets/data/products_sample/products.jsonl"):
+                    with self.subTest(value=str(value)):
+                        self.assertEqual(_resolve_path(value), source)
+                with self.assertRaises(FileNotFoundError) as caught:
+                    _resolve_path("datasets/data/products_sample/missing.jsonl")
+                self.assertIn(str(data_dir / "products_sample/missing.jsonl"), str(caught.exception))
+                self.assertNotIn(str(data_dir / "datasets/data"), str(caught.exception))
+
     def test_merge_and_embedding_and_legacy_loader(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

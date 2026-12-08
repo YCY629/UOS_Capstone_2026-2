@@ -453,6 +453,27 @@ processor = joblib.load(root + "preprocessor.joblib")
 `main.py`는 현재 데이터 준비까지만 담당하며 `modules`를 호출하거나 수정하지
 않습니다. 팀 모델의 학습 인터페이스가 완성되면 위 배열과 스키마를 연결합니다.
 `--output-dir`로 결과 위치를 바꿀 수 있으며 같은 경로로 재실행하면 결과를 덮어씁니다.
+# 기존 평점 경로와 제품 군집 경로의 병행 유지
+
+기존 저카디널리티 평점 실험은 비교·재현용으로 유지합니다. 제품 군집 실험은
+별도 함수·명령 분기로 추가하며, 기존 평점 동작과 기본 설정을 교체하지 않습니다.
+
+| 구분 | 기존 평점 경로 | 제품 군집 경로 |
+|---|---|---|
+| 데이터 명령 | `prior select`, `prior mock`, `prior finalize` | `prior select-products` |
+| 선정 함수 | `select_reviews()` | `select_product_reviews()` |
+| 임베딩 단위 | 선정 리뷰 | 제품 ID당 제품명 한 번 |
+| 준비 결과 | rating별 선택·사전분포 | 제품 목록·선정 리뷰·학습 배열 |
+| 학습용 prior | `build_variable_prior(variable="rating")` | 제품 코드→군집 연결을 포함하는 별도 구현 예정 |
+
+- `CategoryPCAPrior`, 기존 `build_variable_prior()`와
+  `Model_GMVAE_LLM`의 평점 경로를 보존합니다.
+- 기존 기본값 `d_token=4`, `sigma=0.25`(표준편차)와 기본
+  `llm_rating_prior.pt` 경로는 유지합니다. 새 제품 실험의 `d_token=32`,
+  `prior_variance=0.25`(분산)는 별도 설정이며 전역 기본값으로 덮어쓰지 않습니다.
+- 평점과 제품 실험의 임베딩·전처리기·사전분포·체크포인트는 서로 다른 폴더에
+  보관합니다. 기존 평점 사전분포 파일을 제품 군집 파일로 덮어쓰지 않습니다.
+
 # 리뷰 30,000건에서 제품 일부를 선정하는 실험
 
 병합된 `merged/data.jsonl`에서 먼저 리뷰 30,000건을 seed 42로 reservoir

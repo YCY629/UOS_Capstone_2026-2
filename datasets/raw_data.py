@@ -9,7 +9,8 @@ Example::
     })
 
 Relative paths resolve against datasets/data, independently of the working
-directory. JSONL and gzip-compressed JSONL are supported. Train/test
+directory; an explicit datasets/data prefix is also accepted. JSONL and
+gzip-compressed JSONL are supported. Train/test
 splits, imputation, encoding, scaling and top-product grouping belong elsewhere.
 """
 
@@ -111,7 +112,14 @@ CATEGORICAL = ["rating", "verified_purchase", "review_year", "review_month"]
 
 def _resolve_path(value):
     path = Path(value)
-    path = path if path.is_absolute() else DATA_DIR / path
+    if not path.is_absolute():
+        # CLI examples also use project-relative datasets/data/... paths.
+        # Strip that explicit prefix rather than adding datasets/data twice.
+        parts = path.parts
+        if parts[:2] == ("datasets", "data"):
+            path = DATA_DIR.joinpath(*parts[2:])
+        else:
+            path = DATA_DIR / path
     if not path.is_file():
         raise FileNotFoundError(f"Place the Amazon JSONL file at: {path}")
     return path
