@@ -150,6 +150,127 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def select_product_reviews(path, sample_size=30000, n_products=2000, seed=42):
+    """Sample reviews first, then uniformly select distinct products inside that pool.
+
+    All retained reviews come from the initial reservoir, never a second scan for
+    additional reviews of the chosen products. Products are sampled without a
+    review-count threshold or cap. Original review IDs survive both selections.
+    """
+    for name, value in (("sample_size", sample_size), ("n_products", n_products)):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer")
+    pool = list(iter_reviews(path, sample_size, seed))
+    if len(pool) != sample_size:
+        raise ValueError(f"Requested {sample_size} reviews, found {len(pool)}")
+    if len({source_id for source_id, _ in pool}) != len(pool):
+        raise ValueError("Duplicate source review IDs")
+    unique, seen, titles = [], set(), {}
+    duplicates = 0
+    for position, (source_id, record) in enumerate(pool):
+        # Source IDs are provenance, not part of review content identity.
+        content = {k: v for k, v in record.items() if k not in {"review_row_id", "sample_position"}}
+        fingerprint = hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False,
+                                                 separators=(",", ":")).encode("utf-8")).digest()
+        if fingerprint in seen:
+            duplicates += 1
+            continue
+        seen.add(fingerprint)
+        row = dict(record, review_row_id=source_id, sample_position=position)
+        unique.append(row)
+        key, title = row.get("parent_asin"), row.get("product_title")
+        if isinstance(key, str) and key.strip() and isinstance(title, str) and title.strip():
+            title = title.strip()
+            if key in titles and titles[key] != title:
+                raise ValueError(f"Conflicting product titles for {key}")
+            titles[key] = title
+    candidates = sorted(titles)
+    if n_products > len(candidates):
+        raise ValueError(f"Requested {n_products} products, found {len(candidates)} eligible products")
+    order = np.random.default_rng(seed).permutation(len(candidates))[:n_products]
+    chosen = sorted(candidates[i] for i in order)
+    chosen_set = set(chosen)
+    reviews = [row for row in unique if row.get("parent_asin") in chosen_set]
+    counts = {key: 0 for key in chosen}
+    for row in reviews:
+        counts[row["parent_asin"]] += 1
+    products = [dict(product_index=i, parent_asin=key, product_title=titles[key],
+                     sampled_review_count=counts[key]) for i, key in enumerate(chosen)]
+    report = dict(sampling_design="review reservoir -> uniform distinct products -> in-pool reviews",
+                  sample_size=sample_size, n_products=n_products, seed=seed,
+                  initial_unique_products=len({row.get("parent_asin") for _, row in pool
+                                               if isinstance(row.get("parent_asin"), str)}),
+                  eligible_products=len(candidates), exact_duplicate_rows_removed=duplicates,
+                  selected_products=len(products), selected_reviews=len(reviews),
+                  singleton_products=sum(n == 1 for n in counts.values()),
+                  embedding_unit="one product_title per parent_asin",
+                  review_scope="selected products' reviews within the initial sample only")
+    return reviews, products, report
+
+
+def prepare_product_selection(path, selection_dir, sample_size=30000, n_products=2000, seed=42):
+    """Save a product sample, unique embedding inputs and train-only fitted arrays."""
+    import joblib
+    import pandas as pd
+    from datasets.preprocess import preprocess_data
+    from datasets.raw_data import CONTINUOUS, CATEGORICAL, _review_row, _validate_reviews
+
+    path, output = Path(path).resolve(), Path(selection_dir).resolve()
+    if output.exists():
+        raise FileExistsError(f"Use a new product selection directory: {output}")
+    before = path.stat()
+    reviews, products, report = select_product_reviews(path, sample_size, n_products, seed)
+    after = path.stat()
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise RuntimeError("Input changed during selection")
+    frame = _validate_reviews(pd.DataFrame([_review_row(row) for row in reviews]))
+    for column in ("review_row_id", "sample_position", "product_title"):
+        frame[column] = [row.get(column) for row in reviews]
+    config = dict(continuous_features=list(CONTINUOUS),
+                  categorical_features=["parent_asin", *CATEGORICAL],
+                  integer_features=list(CONTINUOUS), log_features=list(CONTINUOUS),
+                  classification_target="rating", split_strategy="product_stratified",
+                  group_column="parent_asin", test_size=.2, validation_size=.1, seed=seed,
+                  sample_size=sample_size, n_products=n_products, input_path=str(path))
+    prepared = preprocess_data(frame, config)
+    product_column = prepared.preprocessor.categorical.index("parent_asin")
+    if any((getattr(prepared, name)["x_cat"][:, product_column] == 0).any()
+           for name in ("train", "validation", "test")):
+        raise RuntimeError("Every selected product must be represented in Train")
+    train_counts = frame.iloc[prepared.split_indices["train"]].parent_asin.value_counts()
+    for product in products:
+        product["train_review_count"] = int(train_counts[product["parent_asin"]])
+
+    output.mkdir(parents=True, exist_ok=False)
+    for filename, rows in (("selected_reviews.jsonl", reviews), ("products.jsonl", products)):
+        with (output / filename).open("w", encoding="utf-8") as stream:
+            for row in rows:
+                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+    folder = output / "prepared"
+    folder.mkdir()
+    for name in ("train", "validation", "test"):
+        ix = prepared.split_indices[name]
+        np.savez_compressed(folder / f"{name}.npz", **getattr(prepared, name),
+                            row_positions=ix, source_review_ids=frame.iloc[ix].review_row_id.to_numpy())
+    joblib.dump(prepared.preprocessor, folder / "preprocessor.joblib")
+    columns = list(dict.fromkeys(CONTINUOUS + ["parent_asin", *CATEGORICAL] +
+                                ["user_id", "review_row_id", "sample_position", "product_title"]))
+    frame[columns].to_csv(folder / "sample_features.csv", index=False)
+    report.update(source=str(path), source_size=before.st_size, source_mtime_ns=before.st_mtime_ns,
+                  selected_sha256=digest(output / "selected_reviews.jsonl"),
+                  products_sha256=digest(output / "products.jsonl"),
+                  split_sizes=prepared.metadata["split_sizes"],
+                  prepared_dir=str(folder),
+                  embedding_source=str(output / "products.jsonl"), embedding_fields=["product_title"])
+    metadata = dict(prepared.metadata, config=config, product_selection=report,
+                    array_contract="x_num: float32 [N,D_num]; x_cat: int64 [N,D_cat]",
+                    row_alignment="row_positions indexes sample_features.csv; source_review_ids preserves original IDs")
+    (folder / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Written last: a completed selection, including all training arrays.
+    (output / "selection.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return report
+
+
 def finalize(selection_dir, embeddings_dir, output_dir, mock=False, d_token=4):
     """Use ID alignment, not contiguous sample positions, for the selected subset."""
     from modules.llm_prior import CategoryPCAPrior
@@ -201,18 +322,24 @@ def finalize(selection_dir, embeddings_dir, output_dir, mock=False, d_token=4):
 
 
 def rating_main():
-    parser = argparse.ArgumentParser(description="30,000개(seed=42) → rating별 지정 % → 임베딩 → 사전분포. mock은 가짜 벡터로 예비 검증.")
-    parser.add_argument("mode", choices=["select", "mock", "finalize"])
+    parser = argparse.ArgumentParser(description="Rating prior pipeline, or review-first uniform product selection.")
+    parser.add_argument("mode", choices=["select", "mock", "finalize", "select-products"])
     parser.add_argument("--selection-dir", required=True)
     parser.add_argument("--input-path", default="merged/data.jsonl")
     parser.add_argument("--sample-size", type=int, default=30000)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--n-products", type=int, default=2000,
+                        help="select-products: uniformly select this many products from the review sample")
     parser.add_argument("--percentages", type=float, nargs=5, metavar="PERCENT",
                         help="Within-segment percentages in rating order 1 2 3 4 5")
     parser.add_argument("--embeddings-dir")
     parser.add_argument("--output-dir")
     args = parser.parse_args()
     selection = Path(args.selection_dir).resolve()
+    if args.mode == "select-products":
+        print(json.dumps(prepare_product_selection(_resolve_path(args.input_path), selection,
+                                                   args.sample_size, args.n_products, args.seed), indent=2))
+        return
     if args.mode == "select":
         if not args.percentages:
             parser.error("select requires --percentages (within each rating)")

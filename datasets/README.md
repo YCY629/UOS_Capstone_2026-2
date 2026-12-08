@@ -453,6 +453,53 @@ processor = joblib.load(root + "preprocessor.joblib")
 `main.py`는 현재 데이터 준비까지만 담당하며 `modules`를 호출하거나 수정하지
 않습니다. 팀 모델의 학습 인터페이스가 완성되면 위 배열과 스키마를 연결합니다.
 `--output-dir`로 결과 위치를 바꿀 수 있으며 같은 경로로 재실행하면 결과를 덮어씁니다.
+# 리뷰 30,000건에서 제품 일부를 선정하는 실험
+
+병합된 `merged/data.jsonl`에서 먼저 리뷰 30,000건을 seed 42로 reservoir
+추출합니다. 이 표본 안의 고유 `parent_asin` 중 제품명이 있는 2,000개를
+단순무작위추출하고, **처음 뽑은 30,000건 안에서** 선정 제품의 리뷰를 모두
+유지합니다. 원본 전체로 돌아가 해당 제품의 추가 리뷰를 가져오지 않습니다.
+따라서 학습 리뷰 수는 30,000건보다 작아집니다. 제품별 리뷰 최소 수나 상한은
+없으며 원본 내용이 완전히 같은 리뷰만 제거합니다(원본 행 ID는 내용 비교에서 제외).
+
+```powershell
+python -m datasets prior select-products --input-path merged/data.jsonl --sample-size 30000 --n-products 2000 --seed 42 --selection-dir datasets/data/product_sample_30000_products2000_seed42
+```
+
+선정 폴더가 이미 있으면 덮어쓰지 않습니다. 출력은 다음과 같습니다.
+
+- `selected_reviews.jsonl`: 선정된 제품의 리뷰, 원본 `review_row_id`, 초기 표본 위치.
+- `products.jsonl`: 제품당 한 행. `product_index`, `parent_asin`, `product_title`,
+  표본 내 리뷰 수와 Train 리뷰 수. 같은 이름이라도 ID가 다르면 별도 제품입니다.
+- `prepared/`: `train.npz`, `validation.npz`, `test.npz`, `preprocessor.joblib`,
+  `sample_features.csv`, `metadata.json`. 제품 ID를 모델의 범주형 입력에 포함합니다.
+- `selection.json`: 실제 선정 개수, 분할 크기, 원본 정보와 출력 해시. 모든 준비가
+  완료된 경우에만 기록합니다.
+
+리뷰 1건짜리 제품은 Train에, 2건짜리는 Train/Test에 한 건씩 배정합니다.
+3건 이상은 Validation/Test에 최소 한 건씩 확보하며 약 70/10/20으로 분할합니다.
+전처리기는 Train에만 적합합니다. 분할 NPZ의 `row_positions`는
+`sample_features.csv`의 위치이고 `source_review_ids`는 원본 리뷰 ID입니다.
+선정 제품은 모두 Train에 등장하므로 제품 목록 전체가 Train 제품 목록과 같습니다.
+
+제품명만 임베딩할 때는 **리뷰 파일 대신 `products.jsonl`**을 입력으로 지정합니다.
+아래 명령에는 `--sample-size`를 추가하지 않습니다. 제품 선정을 다시 하지 않고
+저장된 제품 전부를 제품당 한 번 임베딩합니다.
+
+```powershell
+python -m datasets embed --input-path datasets/data/product_sample_30000_products2000_seed42/products.jsonl --model qwen --fields product_title --batch-size 8 --device cpu --output-dir datasets/data/product_sample_30000_products2000_seed42/embeddings
+```
+
+임베딩 `source_positions`와 `row_positions`는 `products.jsonl`의 `product_index`에
+대응하며 리뷰 ID가 아닙니다. `parent_asin`은 제품 파일로 연결합니다.
+군집화·제품 코드→군집 매핑·GMVAE 사전분포 연결은 후속 단계이며, 기존 rating
+사전분포 생성 함수에 이 제품 임베딩을 바로 넣지 않습니다.
+
+기본 VAE/GMVAE 학습은 기존 `main.py`에서 `--skip-prepare`와 위 `prepared/`를
+`--output-dir`로 지정해 사용할 수 있습니다. 실험별 `--checkpoint-dir`도 따로
+지정하세요. 기존 `inference.py`는 기본 prepared 경로를 사용하므로 이 실험의
+생성·평가를 연결할 때 해당 경로를 전달하도록 수정해야 합니다.
+
 # Rating별 일부 리뷰로 사전분포 만들기
 
 `python -m datasets prior select`는 전체에서 30,000건을 reservoir 추출(seed 42)한 다음,

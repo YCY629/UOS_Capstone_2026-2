@@ -121,8 +121,31 @@ def preprocess_data(data, config):
         splitter = GroupShuffleSplit(n_splits=1, test_size=val_size / (1 - test_size), random_state=seed)
         a, b = next(splitter.split(remaining, groups=groups.iloc[remaining]))
         train, validation = remaining[a], remaining[b]
+    elif strategy == "product_stratified":
+        column = config.get("group_column", "parent_asin")
+        if data[column].isna().any():
+            raise ValueError("Product keys cannot be missing")
+        rng = np.random.default_rng(seed)
+        parts = {name: [] for name in ("train", "validation", "test")}
+        for group in data.groupby(column, sort=True).indices.values():
+            ix = rng.permutation(group)
+            n = len(ix)
+            if n == 1:
+                tr, va, te = ix, [], []
+            elif n == 2:
+                tr, va, te = ix[:1], [], ix[1:]
+            else:
+                nt = min(max(1, round(test_size * n)), n - 2)
+                nv = min(max(1, round(val_size * n)), n - nt - 1)
+                tr, va, te = ix[:n-nv-nt], ix[n-nv-nt:n-nt], ix[n-nt:]
+            for name, values in (("train", tr), ("validation", va), ("test", te)):
+                parts[name].extend(values)
+        train, validation, test = (np.array(sorted(parts[name]), dtype=np.int64)
+                                   for name in ("train", "validation", "test"))
+        if not len(validation) or not len(test):
+            raise ValueError("Product sample needs enough repeated reviews for validation and test")
     else:
-        raise ValueError("split_strategy must be random or group")
+        raise ValueError("split_strategy must be random, group, or product_stratified")
     processor = TabularPreprocessor(
         config["continuous_features"], config["categorical_features"],
         config.get("integer_features", []), config.get("log_features", []),

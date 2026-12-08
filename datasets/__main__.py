@@ -31,10 +31,10 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog="download: 원본 다운로드 | merge: 리뷰·제품 결합 | embed: 리뷰 임베딩 | "
-               "prior: rating별 선택·사전분포 | categories: 기존 train 범주 평균",
+               "prior: rating별 사전분포 또는 리뷰 표본 내 제품 선택 | categories: 기존 train 범주 평균",
     )
     parser.add_argument("command", choices=["download", "merge", "embed", "categories", "prior"],
-                        help="Source download/join, review embeddings, category means, or rating prior pipeline")
+                        help="Source download/join, embeddings, category means, or rating/product selection")
     # Subcommands keep their own arguments and help. Heavy model dependencies
     # are imported only by the command that actually needs them.
     if len(sys.argv) == 1 or sys.argv[1] in {"-h", "--help"}:

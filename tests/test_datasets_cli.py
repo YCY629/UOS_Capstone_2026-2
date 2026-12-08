@@ -17,7 +17,8 @@ class DatasetCLITests(unittest.TestCase):
 
     def test_help_routes(self):
         for command in [[], ["download"], ["merge"], ["embed"], ["categories"], ["prior"],
-                        ["prior", "select"], ["prior", "mock"], ["prior", "finalize"]]:
+                        ["prior", "select"], ["prior", "mock"], ["prior", "finalize"],
+                        ["prior", "select-products"]]:
             with self.subTest(command=command):
                 self.assertIn("usage:", self.run_cli(*command, "--help"))
 
