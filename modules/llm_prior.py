@@ -283,20 +283,24 @@ def build_variable_prior(selection_dir, embeddings_dir, prepared_dir, variable =
     }
 
 
-def build_product_cluster_prior(selection_dir, clustering_dir, variance=0.25):
+def build_product_cluster_prior(selection_dir, clustering_dir, sigma=SIGMA):
     """Fixed uniform product centroids and Train-frequency mixture weights.
 
     This is a separate schema from the legacy rating/category prior. All cluster
     assignments (including reassigned noise) are frozen; no embedding/PCA/HDBSCAN
     refit occurs. A single translation/scalar preserves relative center geometry.
+    평점 경로(CategoryPCAPrior.fit)와 같은 규칙:
+      sigma는 표준편차 (기본 0.25 → 분산 0.0625)
+      중심화는 군집마다 같은 비중, 크기 조정은 열별 불편분산 평균의 제곱근 (값 하나)
     """
     import json
     import joblib
     from datasets.priors import digest
     from datasets.raw_data import _records
 
-    if isinstance(variance, (bool, np.bool_)) or not math.isfinite(variance) or variance <= 0:
-        raise ValueError("Product prior variance must be finite and positive")
+    if isinstance(sigma, (bool, np.bool_)) or not math.isfinite(sigma) or sigma <= 0:
+        raise ValueError("Product prior sigma (standard deviation) must be finite and positive")
+    variance = float(sigma) ** 2
     selection, clustering = Path(selection_dir), Path(clustering_dir)
     prepared = selection / "prepared"
     source = json.loads((clustering / "clustering.json").read_text(encoding="utf-8"))
@@ -357,15 +361,16 @@ def build_product_cluster_prior(selection_dir, clustering_dir, variance=0.25):
     product_counts = np.bincount(labels, minlength=G)
     train_counts = np.array([counts[labels == g].sum() for g in range(G)], dtype=np.int64)
     frequencies = train_counts / train_counts.sum()
-    offset = (frequencies[:, None] * raw_means).sum(0)
-    scale2 = float((frequencies[:, None] * (raw_means - offset) ** 2).sum() / d)
+    # 평점 경로와 같은 정규화: 군집(범주)마다 같은 비중으로 중심화 → 열별 불편분산의 평균이 1이 되게 값 하나로 나눔
+    offset = raw_means.mean(0)
+    scale2 = float(raw_means.var(0, ddof=1).mean())
     if not math.isfinite(scale2) or scale2 <= 1e-12:
         raise ValueError("Cluster centers have degenerate geometry; common scaling is undefined")
     scale = math.sqrt(scale2)
     means = (raw_means - offset) / scale
     if (not np.isfinite(means).all() or
-            not np.allclose((frequencies[:, None] * means).sum(0), 0, atol=1e-8) or
-            not np.isclose((frequencies[:, None] * means ** 2).sum() / d, 1.)):
+            not np.allclose(means.mean(0), 0, atol=1e-8) or
+            not np.isclose(means.var(0, ddof=1).mean(), 1.)):
         raise RuntimeError("Product prior normalization failed")
     return dict(
         prior_type="product_cluster", schema_version=1, center_weighting="uniform",
@@ -381,7 +386,8 @@ def build_product_cluster_prior(selection_dir, clustering_dir, variance=0.25):
         mixture_weights_fixed=True, code_to_cluster=torch.tensor(mapping, dtype=torch.long),
         cluster_product_counts=torch.tensor(product_counts, dtype=torch.long),
         cluster_train_counts=torch.tensor(train_counts, dtype=torch.long),
-        normalization=dict(method="mixture-centered; scalar weighted RMS per latent dimension",
+        normalization=dict(method="cluster-centered (equal weight per cluster); scalar sqrt of mean unbiased "
+                                  "column variance (same as rating CategoryPCAPrior)",
                            offset=torch.tensor(offset, dtype=torch.float32), scale=scale),
         train_only=True, mock_embeddings=bool(source["mock_embeddings"]),
         source_original_noise_products=int(source["original_noise_products"]),

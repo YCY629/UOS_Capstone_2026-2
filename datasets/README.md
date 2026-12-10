@@ -469,8 +469,9 @@ processor = joblib.load(root + "preprocessor.joblib")
 - `CategoryPCAPrior`, 기존 `build_variable_prior()`와
   `Model_GMVAE_LLM`의 평점 경로를 보존합니다.
 - 기존 기본값 `d_token=4`, `sigma=0.25`(표준편차)와 기본
-  `llm_rating_prior.pt` 경로는 유지합니다. 새 제품 실험의 `d_token=32`,
-  `prior_variance=0.25`(분산)는 별도 설정이며 전역 기본값으로 덮어쓰지 않습니다.
+  `llm_rating_prior.pt` 경로는 유지합니다. 새 제품 실험의 `d_token=32`는 별도 설정이며
+  전역 기본값으로 덮어쓰지 않습니다. 제품 사전분포의 σ와 정규화는 평점 경로와 같게
+  맞춥니다(표준편차 0.25, 범주마다 같은 비중으로 중심화 + 열별 분산 평균).
 - 평점과 제품 실험의 임베딩·전처리기·사전분포·체크포인트는 서로 다른 폴더에
   보관합니다. 기존 평점 사전분포 파일을 제품 군집 파일로 덮어쓰지 않습니다.
 
@@ -555,7 +556,7 @@ python -m datasets prior cluster-products --selection-dir datasets/data/product_
 제품당 동일 비중으로 평균합니다. 임베딩·PCA·군집화를 다시 실행하지 않습니다.
 
 ```powershell
-python -m datasets prior build-product-prior --selection-dir datasets/data/product_sample_30000_products2000_seed42 --clustering-dir datasets/data/product_sample_30000_products2000_seed42/clustering_pca32_hdbscan50_10 --output-dir datasets/data/product_sample_30000_products2000_seed42/prior_uniform_var025 --prior-variance 0.25
+python -m datasets prior build-product-prior --selection-dir datasets/data/product_sample_30000_products2000_seed42 --clustering-dir datasets/data/product_sample_30000_products2000_seed42/clustering_pca32_hdbscan50_10 --output-dir datasets/data/product_sample_30000_products2000_seed42/prior_uniform_sigma025 --prior-sigma 0.25
 ```
 
 `modules/llm_prior.py`의 별도 함수 `build_product_cluster_prior()`를 사용하며 기존
@@ -563,10 +564,11 @@ python -m datasets prior build-product-prior --selection-dir datasets/data/produ
 
 - 군집 중심은 해당 군집의 모든 제품(재배정 제품 포함)의 **단순 평균**입니다.
 - 혼합비 π는 해당 군집의 Train 리뷰 수 / 전체 Train 리뷰 수로 계산해 고정합니다.
-- 좌표 크기 조정은 중심 전체에 적용하는 공통 이동·스칼라 나눗셈입니다.
-  `b = Σ π_g c_g`, `s² = Σ π_g ||c_g-b||² / d`, `μ_g = (c_g-b)/s`를 사용합니다.
-  이는 군집 내 리뷰 수 가중 평균이나 PCA whitening이 아닙니다.
-- 제품 토큰의 공통 **분산은 0.25, 표준편차는 0.5**입니다. 중심·분산·혼합비는 고정하고
+- 좌표 크기 조정은 평점 경로(`CategoryPCAPrior.fit`)와 같은 공통 이동·스칼라 나눗셈입니다.
+  군집마다 같은 비중으로 `b = (1/G) Σ_g c_g`, 열별 불편분산의 평균 `s² = (1/d) Σ_k Var_g(c_gk)`,
+  `μ_g = (c_g-b)/s`를 사용합니다. 혼합비 π나 리뷰 수로 가중하지 않으며 PCA whitening도 아닙니다.
+- 제품 토큰의 공통 **표준편차 σ는 0.25(분산 0.0625)**로 평점 경로와 같습니다.
+  `--prior-sigma`는 표준편차입니다. 중심·분산·혼합비는 고정하고
   다른 변수 토큰의 사전분포는 이후 모델에서 학습하도록 설정을 저장합니다.
 - 제품 목록·Train 배열·고정 군집 연결표를 검증하고, 중심이 모두 같아 크기 조정이
   정의되지 않으면 오류로 종료합니다. 기존 출력 폴더는 덮어쓰지 않습니다.

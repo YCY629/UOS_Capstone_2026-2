@@ -3,8 +3,15 @@
 프로젝트 루트에서:
   python3.14 main.py --model gaussian_vae              # 전처리 → 학습
   python3.14 main.py --model gmvae --skip-prepare      # 저장된 전처리 결과로 학습만
-  python3.14 main.py --model tabsyn --skip-prepare --beta 0.01   # VAE 학습 → 잠재공간 Diffusion 학습
+  python3.14 main.py --model tabsyn --skip-prepare     # VAE 학습 → 잠재공간 Diffusion 학습
   python3.14 main.py --prepare-only                    # 전처리만 (기존 main.py와 동일)
+
+기본 학습 설정 (옵션 없이 실행하면 적용, 명령줄에서 바꾸면 그 값이 우선)
+  4,000 epoch · 조기 종료 200 · 배치 512 · lr 1e-3 · ReduceLROnPlateau(0.95, 10) · 장치 자동(cuda 있으면 cuda)
+  β 스케줄 tabsyn (BETA_DEFAULTS):
+    사전분포에서 생성하는 모형 (gaussian_vae, gmvae, gmvae_llm)  β 0.5에서 시작 → 0.1에서 멈춤
+    Diffusion으로 생성하는 모형 (tabsyn, hybrid_llm)            β 0.01에서 시작 → 1e-5에서 멈춤 (TabSyn 원본)
+  기존 방식(β warmup 후 고정): --beta-schedule warmup --beta 0.1
 """
 #%%
 import argparse
@@ -15,9 +22,14 @@ import numpy as np
 import torch
 from datasets.raw_data import load_raw_data
 from datasets.preprocess import preprocess_data
-from modules.train import MODELS, SCHEDULERS, build_model, load_split, train_model
+from modules.train import BETA_SCHEDULES, MODELS, SCHEDULERS, build_model, load_split, train_model
 
 PROJECT_DIR = Path(__file__).resolve().parent
+
+# --beta / --min-beta를 주지 않았을 때 쓰는 (시작 β, 최소 β)
+# 사전분포에서 z를 뽑는 모형은 β가 너무 작으면 z가 사전분포에서 멀어져 생성이 나빠지므로 0.1에서 멈춤
+# Diffusion이 z 분포를 따로 학습하는 모형은 TabSyn 원본 값 사용
+BETA_DEFAULTS = {"diffusion": (0.01, 1e-5), "prior": (0.5, 0.1)}
 
 # 전처리에 쓰는 설정. metadata.json에는 이 값들만 기록
 DATA_KEYS = ["review_path", "product_path", "without_products", "sample_size", "seed", "test_size",
@@ -52,23 +64,30 @@ def get_args():
     model.add_argument("--dim-t", type=int, default=1024, help="TabSyn: Diffusion MLP 폭")
     model.add_argument("--num-steps", type=int, default=50, help="TabSyn: 생성 시 노이즈 제거 단계 수")
     model.add_argument("--llm-prior-path", default="datasets/data/prepared/llm_rating_prior.pt",
-                       help="gmvae_llm / hybrid_llm: python -m modules.llm_prior로 만든 사전분포 파일")
+                       help="gmvae_llm / hybrid_llm 사전분포 파일. 평점: python -m modules.llm_prior 결과, 제품명: python -m datasets.priors의 product_cluster_prior.pt (--d-token은 그 PCA 차원과 같아야 함)")
     model.add_argument("--numeric-mse", action="store_true",
                        help="hybrid_llm: 연속 변수 복원을 TabSyn과 같은 MSE로 학습 (디코더 σ = 1 고정)")
 
     train = parser.add_argument_group("train")
-    train.add_argument("--epochs", type=int, default=100) # 추후 4,000으로 진행
+    train.add_argument("--epochs", type=int, default=4000)
     train.add_argument("--batch-size", type=int, default=512) #256, 512, 1024등으로 조절
     train.add_argument("--lr", type=float, default=1e-3) #1e-3, 2e-3등으로 조절
-    train.add_argument("--beta", type=float, default=0.1, help="KL 가중치")
-    train.add_argument("--warmup", type=int, default=10, help="β를 0에서 beta까지 키우는 epoch 수")
-    train.add_argument("--patience", type=int, default=10)
-    train.add_argument("--lr-scheduler", choices=SCHEDULERS, default="exponential",
-                       help="학습률 스케줄러 (β warmup 이후 적용). none이면 학습률 고정(기존 동작)")
+    train.add_argument("--beta-schedule", choices=BETA_SCHEDULES, default="tabsyn",
+                       help="tabsyn: beta에서 시작해 검증 범주 CE가 정체되면 줄임 / warmup: 0→beta로 키운 뒤 고정")
+    train.add_argument("--beta", type=float, default=None,
+                       help="KL 가중치 (tabsyn: 시작값, warmup: 최종값). 기본: 모형별 BETA_DEFAULTS")
+    train.add_argument("--min-beta", type=float, default=None, help="tabsyn: β 하한. 기본: 모형별 BETA_DEFAULTS")
+    train.add_argument("--beta-decay", type=float, default=0.7, help="tabsyn: β를 줄일 때 곱하는 비율")
+    train.add_argument("--beta-patience", type=int, default=10,
+                       help="tabsyn: 검증 범주 CE가 이 epoch 수 동안 개선 없으면 β 감소 (--patience보다 작게)")
+    train.add_argument("--warmup", type=int, default=10, help="warmup: β를 0에서 beta까지 키우는 epoch 수")
+    train.add_argument("--patience", type=int, default=200, help="조기 종료: 이 epoch 수 동안 개선 없으면 종료")
+    train.add_argument("--lr-scheduler", choices=SCHEDULERS, default="plateau",
+                       help="학습률 스케줄러 (warmup이면 warmup 이후 적용). none이면 학습률 고정")
     train.add_argument("--lr-gamma", type=float, default=0.95,
                        help="exponential: 매 epoch 곱하는 비율 (lr · gamma^t)")
-    train.add_argument("--lr-factor", type=float, default=0.5, help="plateau/step: 줄일 때 곱하는 비율")
-    train.add_argument("--lr-patience", type=int, default=5,
+    train.add_argument("--lr-factor", type=float, default=0.95, help="plateau/step: 줄일 때 곱하는 비율")
+    train.add_argument("--lr-patience", type=int, default=10,
                        help="plateau: 이 epoch 수 동안 개선 없으면 학습률 감소 (--patience보다 작게)")
     train.add_argument("--lr-step-size", type=int, default=20, help="step: 학습률을 줄이는 간격(epoch)")
     train.add_argument("--min-lr", type=float, default=1e-5, help="학습률 하한")
@@ -77,9 +96,20 @@ def get_args():
     train.add_argument("--diffusion-lr", type=float, default=1e-3)
     train.add_argument("--diffusion-patience", type=int, default=500,
                        help="TabSyn: 이 epoch 수 동안 개선 없으면 Diffusion 학습 종료")
-    train.add_argument("--device", default="cpu")
+    train.add_argument("--device", default="auto", help="auto: cuda가 있으면 cuda, 없으면 cpu (cpu, cuda, mps 지정 가능)")
     train.add_argument("--checkpoint-dir", default="datasets/data/checkpoints")
-    return parser.parse_args()
+    args = parser.parse_args()
+
+    # 모형에 맞는 기본값 채우기 (명령줄에서 준 값은 그대로 둠). 채운 값은 체크포인트 config에도 기록됨
+    kind = "diffusion" if hasattr(MODELS[args.model], "fit_diffusion") else "prior"
+    default_beta, default_min_beta = BETA_DEFAULTS[kind]
+    if args.beta is None:
+        args.beta = default_beta if args.beta_schedule == "tabsyn" else 0.1
+    if args.min_beta is None:
+        args.min_beta = default_min_beta
+    if args.device == "auto":
+        args.device = "cuda" if torch.cuda.is_available() else "cpu"
+    return args
 
 
 def resolve(path):
@@ -138,6 +168,9 @@ def main():
     torch.manual_seed(args.seed)
     model = build_model(args.model, metadata, config)
     print(f"Model {args.model}: {sum(p.numel() for p in model.parameters()):,} parameters")
+    print(f"device {args.device} | epochs {args.epochs} (patience {args.patience}) | batch {args.batch_size} | "
+          f"β {args.beta_schedule}: " + (f"{args.beta} → {args.min_beta}" if args.beta_schedule == "tabsyn"
+                                         else f"0 → {args.beta} ({args.warmup} epoch)"))
 
     # 3. 학습
     config["validation_data"] = load_split("validation", output)

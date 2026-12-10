@@ -4,6 +4,7 @@ import pandas as pd
 import torch
 import joblib
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,22 @@ from modules.train import build_model
 from prdc import compute_prdc
 from dython.nominal import associations
 from evaluation.clipped_coverage import ClippedDensityCoverage
+
+PROJECT_DIR = Path(__file__).resolve().parent
+# 경로 기본값 (옵션을 주지 않으면 기존과 같은 위치를 사용)
+DEFAULT_PREPARED_DIR = "datasets/data/prepared"
+DEFAULT_CHECKPOINT_DIR = "datasets/data/checkpoints"
+DEFAULT_RESULTS_DIR = "datasets/data"           # 아래에 synthetic/, synthetic_eval/ 폴더를 만든다
+
+
+def resolve_path(path):
+    # 상대 경로는 프로젝트 루트 기준
+    path = Path(path)
+    return path if path.is_absolute() else PROJECT_DIR / path
+
+
+def load_preprocessor(prepared_dir=DEFAULT_PREPARED_DIR):
+    return joblib.load(resolve_path(prepared_dir) / "preprocessor.joblib")
 
 
 def generate_data(model, n_samples):
@@ -22,15 +39,9 @@ def generate_data(model, n_samples):
 
     return x_num, x_cat
 
-def restore_data(x_num, x_cat):
-    # 저장된 전처리기 경로
-    preprocessor_path = (
-        Path(__file__).resolve().parent
-        / "datasets/data/prepared/preprocessor.joblib"
-    )
-
+def restore_data(x_num, x_cat, prepared_dir=DEFAULT_PREPARED_DIR):
     # 학습할 때 사용한 전처리기 불러오기
-    preprocessor = joblib.load(preprocessor_path)
+    preprocessor = load_preprocessor(prepared_dir)
 
     # 전처리된 합성데이터를 원래 형태로 복원
     synthetic_data = preprocessor.inverse_transform(
@@ -40,12 +51,9 @@ def restore_data(x_num, x_cat):
 
     return synthetic_data
 
-def save_data(data, model_name):
+def save_data(data, model_name, results_dir=DEFAULT_RESULTS_DIR):
     # 합성데이터 저장 폴더
-    output_dir = (
-        Path(__file__).resolve().parent
-        / "datasets/data/synthetic"
-    )
+    output_dir = resolve_path(results_dir) / "synthetic"
 
     # 저장 폴더 생성
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -58,19 +66,23 @@ def save_data(data, model_name):
 
     return output_path
 #%%
-def save_synthetic_eval_inputs(train_data, test_data, synthetic_data, model_name):
+def save_synthetic_eval_inputs(train_data, test_data, synthetic_data, model_name,
+                               results_dir=DEFAULT_RESULTS_DIR, prepared_dir=DEFAULT_PREPARED_DIR):
     # 모델별 평가 데이터 저장 경로 설정
-    output_dir = (
-        Path(__file__).resolve().parent
-        / "datasets/data/synthetic_eval"
-        / model_name
-    )
+    output_dir = resolve_path(results_dir) / "synthetic_eval" / model_name
     output_dir.mkdir(parents=True, exist_ok=True)
 
     features = train_data.columns.tolist()
     train_data[features].to_csv(output_dir / "train.csv", index=False, encoding="utf-8-sig")
     test_data[features].to_csv(output_dir / "test.csv", index=False, encoding="utf-8-sig")
     synthetic_data[features].to_csv(output_dir / "synthetic.csv", index=False, encoding="utf-8-sig")
+
+    # synthetic_eval_runner.py가 데이터마다 다른 변수 구성(예: 제품 실험의 parent_asin)을 알 수 있도록 기록
+    preprocessor = load_preprocessor(prepared_dir)
+    target = "rating" if "rating" in preprocessor.categorical else preprocessor.categorical[0]
+    (output_dir / "features.json").write_text(json.dumps(
+        {"continuous_features": preprocessor.continuous, "categorical_features": preprocessor.categorical,
+         "target": target}, ensure_ascii=False, indent=2), encoding="utf-8")
     return output_dir
 
 
@@ -98,13 +110,11 @@ def run_synthetic_eval(output_dir, model_name=None):
     return output_dir / "synthetic_eval_results.csv"
 
 
-def load_trained_model(model_name):
+def load_trained_model(model_name, checkpoint_dir=DEFAULT_CHECKPOINT_DIR):
     # 학습된 모델 파일 경로
-    checkpoint_path = (
-        Path(__file__).resolve().parent
-        / "datasets/data/checkpoints"
-        / f"{model_name}.pt"
-    )
+    checkpoint_path = resolve_path(checkpoint_dir) / f"{model_name}.pt"
+    if not checkpoint_path.is_file():
+        raise FileNotFoundError(f"체크포인트가 없습니다: {checkpoint_path} (--checkpoint-dir 확인)")
 
     # 저장된 모델 정보 불러오기
     checkpoint = torch.load(
@@ -124,7 +134,7 @@ def load_trained_model(model_name):
     model.load_state_dict(checkpoint["state_dict"])
     model.eval()
 
-    return model, checkpoint["metadata"]
+    return model, checkpoint["metadata"], checkpoint["config"]
 
 
 def get_args(debug=False):
@@ -136,15 +146,18 @@ def get_args(debug=False):
         "--eval-max-rows", type=int, default=None,
         help="평가 데이터 집합별 최대 사용 행 수 (기본값: 전체)",
     )
+    parser.add_argument("--checkpoint-dir", default=DEFAULT_CHECKPOINT_DIR,
+                        help="평가할 체크포인트 폴더 (main.py의 --checkpoint-dir과 같은 값)")
+    parser.add_argument("--prepared-dir", default=None,
+                        help="비교할 전처리 데이터 폴더. 기본: 체크포인트를 학습할 때 쓴 main.py --output-dir")
+    parser.add_argument("--results-dir", default=DEFAULT_RESULTS_DIR,
+                        help="생성 데이터(synthetic/)와 평가 결과(synthetic_eval/)를 저장할 폴더")
     return parser.parse_args(args=[] if debug else None)
 
 
-def load_evaluation_data():
+def load_evaluation_data(prepared_dir=DEFAULT_PREPARED_DIR):
     # 전처리 데이터 폴더
-    prepared_dir = (
-        Path(__file__).resolve().parent
-        / "datasets/data/prepared"
-    )
+    prepared_dir = resolve_path(prepared_dir)
 
     # 원본 실험 데이터 불러오기
     real_data = pd.read_csv(
@@ -173,10 +186,9 @@ def load_evaluation_data():
     return train_data, test_data
 
 #%%
-def prepare_evaluation_features(train_data, synthetic_data):
+def prepare_evaluation_features(train_data, synthetic_data, prepared_dir=DEFAULT_PREPARED_DIR):
     # 실제 데이터와 합성 데이터에 같은 표준화 및 원-핫 범주 순서를 적용한다.
-    preprocessor_path = Path(__file__).resolve().parent / "datasets/data/prepared/preprocessor.joblib"
-    preprocessor = joblib.load(preprocessor_path)
+    preprocessor = load_preprocessor(prepared_dir)
     features = preprocessor.continuous + preprocessor.categorical
     train_data = train_data[features].copy()
     synthetic_data = synthetic_data[features].copy()
@@ -241,16 +253,12 @@ def evaluate_clipped_coverage(real_features, fake_features, k=5):
     return clipped_coverage
 
 #%%
-def evaluate_pcd(train_data, synthetic_data):
+def evaluate_pcd(train_data, synthetic_data, prepared_dir=DEFAULT_PREPARED_DIR):
     # 실제 데이터와 합성 데이터의 변수 순서 일치
     synthetic_data = synthetic_data[train_data.columns].copy()
 
     # 범주형 변수 목록 불러오기
-    preprocessor_path = (
-        Path(__file__).resolve().parent
-        / "datasets/data/prepared/preprocessor.joblib"
-    )
-    preprocessor = joblib.load(preprocessor_path)
+    preprocessor = load_preprocessor(prepared_dir)
 
     categorical_features = preprocessor.categorical
 
@@ -288,10 +296,17 @@ def main():
     if args.eval_max_rows is not None and args.eval_max_rows < 6:
         raise ValueError("--eval-max-rows는 6 이상의 정수여야 합니다 (최근접 이웃 k=5).")
 
-    model, metadata = load_trained_model(args.model)
+    model, metadata, config = load_trained_model(args.model, args.checkpoint_dir)
+    # 비교 데이터: 지정하지 않으면 체크포인트를 학습할 때 쓴 데이터 (제품 체크포인트 → 제품 데이터)
+    prepared_dir = args.prepared_dir or config.get("output_dir", DEFAULT_PREPARED_DIR)
+    if list(load_preprocessor(prepared_dir).categorical) != list(metadata["categorical_features"]):
+        raise ValueError(f"체크포인트와 {prepared_dir}의 변수 구성이 다릅니다 (--prepared-dir 확인)")
+    print("체크포인트:", resolve_path(args.checkpoint_dir) / f"{args.model}.pt")
+    print("비교 데이터:", resolve_path(prepared_dir))
+
     x_num, x_cat = generate_data(model, args.n_samples)
-    synthetic_data = restore_data(x_num, x_cat)
-    output_path = save_data(synthetic_data, args.model)
+    synthetic_data = restore_data(x_num, x_cat, prepared_dir)
+    output_path = save_data(synthetic_data, args.model, args.results_dir)
 
     print("합성데이터 생성 완료!")
     print("모델:", args.model)
@@ -299,13 +314,15 @@ def main():
     print("저장 경로:", output_path)
 
     evaluation_results = evaluate_synthetic_data(
-        synthetic_data, args.model, eval_max_rows=args.eval_max_rows
+        synthetic_data, args.model, eval_max_rows=args.eval_max_rows,
+        prepared_dir=prepared_dir, results_dir=args.results_dir
     )
     print("평가 결과:", evaluation_results)
 
 
-def evaluate_synthetic_data(synthetic_data, model_name, eval_max_rows=None):
-    train_data, test_data = load_evaluation_data()
+def evaluate_synthetic_data(synthetic_data, model_name, eval_max_rows=None,
+                            prepared_dir=DEFAULT_PREPARED_DIR, results_dir=DEFAULT_RESULTS_DIR):
+    train_data, test_data = load_evaluation_data(prepared_dir)
     synthetic_data = synthetic_data[train_data.columns].copy()
 
     if eval_max_rows is not None:
@@ -320,13 +337,14 @@ def evaluate_synthetic_data(synthetic_data, model_name, eval_max_rows=None):
     if min(len(train_data), len(synthetic_data)) <= 5:
         raise ValueError("Coverage 평가에는 Train/Synthetic 데이터가 각각 최소 6행 필요합니다.")
 
-    real_features, fake_features = prepare_evaluation_features(train_data, synthetic_data)
+    real_features, fake_features = prepare_evaluation_features(train_data, synthetic_data, prepared_dir)
     coverage = evaluate_coverage(real_features, fake_features)
     clipped_coverage = evaluate_clipped_coverage(real_features, fake_features)
-    pcd = evaluate_pcd(train_data, synthetic_data)
+    pcd = evaluate_pcd(train_data, synthetic_data, prepared_dir)
 
     # 모델별 평가 결과 저장
-    output_dir = save_synthetic_eval_inputs(train_data, test_data, synthetic_data, model_name)
+    output_dir = save_synthetic_eval_inputs(train_data, test_data, synthetic_data, model_name,
+                                            results_dir, prepared_dir)
     results = {"Coverage": coverage, "Clipped Coverage": clipped_coverage, "PCD": pcd}
     pd.DataFrame([results]).to_csv(output_dir / "distance_pcd_results.csv", index=False, encoding="utf-8-sig")
 

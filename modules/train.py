@@ -63,6 +63,12 @@ def vae_loss(model, x_num, x_cat, beta):
 
 SCHEDULERS = ("none", "exponential", "plateau", "cosine", "step")
 
+# β(KL 가중치) 스케줄
+#   warmup  β를 0에서 beta까지 warmup epoch 동안 키운 뒤 고정 (기존 동작). 감시 값 = 검증 손실
+#   tabsyn  TabSyn 원본(tabsyn/vae/main.py) 방식: beta에서 시작, 검증 범주 CE가 beta_patience epoch 동안
+#           개선되지 않으면 β × beta_decay, min_beta에서 멈춤. 감시 값 = 검증 범주 CE (β가 바뀌어도 비교 가능)
+BETA_SCHEDULES = ("warmup", "tabsyn")
+
 
 def build_scheduler(optimizer, config):
     """학습률 스케줄러. β warmup이 끝난 뒤(epoch > warmup)부터 epoch마다 한 번씩 갱신
@@ -86,8 +92,9 @@ def build_scheduler(optimizer, config):
         return torch.optim.lr_scheduler.ReduceLROnPlateau(
             optimizer, mode = "min", factor = factor, patience = config.get("lr_patience", 5), min_lr = min_lr)
     if name == "cosine":
+        warmup = config["warmup"] if config.get("beta_schedule", "warmup") == "warmup" else 0
         return torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, T_max = max(config["epochs"] - config["warmup"], 1), eta_min = min_lr)
+            optimizer, T_max = max(config["epochs"] - warmup, 1), eta_min = min_lr)
     return torch.optim.lr_scheduler.StepLR(optimizer, step_size = config.get("lr_step_size", 20), gamma = factor)
 
 
@@ -106,7 +113,8 @@ def train_model(model, train_data, config):
     """모형 학습. 검증 손실이 가장 낮았던 가중치를 모형에 되돌려 놓고 (model, history)를 반환
 
     config 키: epochs, batch_size, lr, beta, warmup, patience, device, seed, validation_data(없으면 학습 손실로 판단)
-               lr_scheduler(기본 none), lr_factor, lr_patience, lr_step_size, min_lr  — build_scheduler 참고"""
+               lr_scheduler(기본 none), lr_factor, lr_patience, lr_step_size, min_lr  — build_scheduler 참고
+               beta_schedule(기본 warmup), min_beta, beta_decay, beta_patience  — BETA_SCHEDULES 참고"""
     torch.manual_seed(config["seed"])
     device = torch.device(config["device"])
     model.to(device)
@@ -117,9 +125,15 @@ def train_model(model, train_data, config):
     optimizer = torch.optim.Adam(model.parameters(), lr = config["lr"])
     scheduler = build_scheduler(optimizer, config)
 
+    schedule = config.get("beta_schedule", "warmup")
+    if schedule not in BETA_SCHEDULES:
+        raise ValueError(f"beta_schedule must be one of {BETA_SCHEDULES}")
+    warmup = config["warmup"] if schedule == "warmup" else 0
+    beta = config["beta"]
     history, best_loss, best_state, wait = [], float("inf"), None, 0
     for epoch in range(1, config["epochs"] + 1):
-        beta = config["beta"] * min(1.0, epoch / max(config["warmup"], 1))     # KL 가중치를 서서히 키움
+        if schedule == "warmup":
+            beta = config["beta"] * min(1.0, epoch / max(warmup, 1))     # KL 가중치를 서서히 키움
         model.train()
         train_loss = 0.0
         for x_num, x_cat in loader:
@@ -134,30 +148,39 @@ def train_model(model, train_data, config):
         record = {"epoch": epoch, "beta": beta, "lr": optimizer.param_groups[0]["lr"],   # 이 epoch에 쓴 학습률
                   "train_loss": train_loss / len(loader.dataset)}
 
-        # 검증 손실은 β를 최종값으로 고정해 계산해야 epoch 간 비교가 가능
+        # warmup: 검증 손실은 β를 최종값으로 고정해 계산해야 epoch 간 비교가 가능
+        # tabsyn: 이번 epoch의 β로 기록만 하고, 감시는 β와 무관한 범주 CE로 함
         if val is not None:
             model.eval()
             with torch.no_grad():
                 loss, nll_num, ce_cat, kl = vae_loss(model, val["x_num"].to(device), val["x_cat"].to(device),
-                                                     config["beta"])
+                                                     config["beta"] if schedule == "warmup" else beta)
             record.update(val_loss = loss.item(), val_num = nll_num.item(), val_cat = ce_cat.item(), val_kl = kl.item())
         history.append(record)
-        print(f"[{epoch:3d}] lr {record['lr']:.2e} | train {record['train_loss']:.3f}"
+        print(f"[{epoch:4d}] β {beta:.2e} lr {record['lr']:.2e} | train {record['train_loss']:.3f}"
               + (f" | val {record['val_loss']:.3f} (num {record['val_num']:.3f}, cat {record['val_cat']:.3f},"
                  f" kl {record['val_kl']:.2f})" if val is not None else ""), flush = True)
 
-        monitored = record.get("val_loss", record["train_loss"])
-        if epoch > config["warmup"]:               # β warmup 동안은 손실 함수가 바뀌는 중이므로 학습률 고정
+        if schedule == "tabsyn":
+            monitored = record.get("val_cat", record["train_loss"])
+        else:
+            monitored = record.get("val_loss", record["train_loss"])
+        if epoch > warmup:                         # β warmup 동안은 손실 함수가 바뀌는 중이므로 학습률 고정
             step_scheduler(scheduler, optimizer, monitored, config.get("min_lr", 1e-5))
         if monitored < best_loss:
             best_loss, wait = monitored, 0
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
-        elif epoch > config["warmup"]:
+        elif epoch > warmup:
             wait += 1
+            # TabSyn 원본과 같이 개선 없는 구간마다 한 번 줄임 (wait는 개선될 때만 0으로 돌아감)
+            # 원본은 min_beta 아래로 한 번 더 내려가지만 여기서는 min_beta에서 정확히 멈춤
+            min_beta = config.get("min_beta", 1e-5)
+            if schedule == "tabsyn" and wait == config.get("beta_patience", 10) and beta > min_beta:
+                beta = max(beta * config.get("beta_decay", 0.7), min_beta)
             if wait >= config["patience"]:
                 print(f"조기 종료: {config['patience']} epoch 동안 개선 없음")
                 break
 
     model.load_state_dict(best_state)
-    print(f"최적 검증 손실 {best_loss:.3f}")
+    print(f"최적 {'검증 범주 CE' if schedule == 'tabsyn' else '검증 손실'} {best_loss:.4f}")
     return model, history

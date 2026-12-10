@@ -31,6 +31,17 @@ class RatingPipelineTests(unittest.TestCase):
             with torch.no_grad():
                 *_, m, lv = model(torch.zeros(2, 1), torch.tensor([[1], [5]]))
                 self.assertTrue(torch.isfinite(model.kl(m, lv)))
+                # 평점: 코드 c → 성분 c-1 (기존 동작 그대로), 코드 0은 q(y|x)
+                torch.testing.assert_close(model.code_to_component, torch.tensor([-1, 0, 1, 2, 3, 4]))
+                torch.testing.assert_close(model.posterior_y(m), torch.eye(5)[[0, 4]])
+                *_, m0, _ = model(torch.zeros(1, 1), torch.tensor([[0]]))
+                torch.testing.assert_close(model.posterior_y(m0), model.q_y(m0))
+                torch.manual_seed(0)
+                z = model.sample_z(3, y=5)
+                torch.manual_seed(0)
+                expected = mu[4] + torch.exp(0.5 * logvar[4]) * torch.randn(3, mu.shape[1])
+                torch.testing.assert_close(z.flatten(1), expected)
+            self.assertNotIn("code_to_component", model.state_dict())   # 기존 체크포인트도 그대로 읽힘
 
     def test_percentages_are_within_segments_and_reproducible(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -128,8 +139,8 @@ class ProductSelectionTests(unittest.TestCase):
             prior = torch.load(prior_dir / "product_cluster_prior.pt", weights_only=True)
             self.assertFalse(summary["usable_for_training"])
             self.assertEqual(prior["means"].shape, (2, 2))
-            self.assertEqual(prior["variance"], .25)
-            self.assertEqual(prior["std"], .5)
+            self.assertEqual(prior["std"], .25)          # 평점 경로와 같은 σ (표준편차)
+            self.assertEqual(prior["variance"], .0625)
             self.assertTrue(prior["mixture_weights_fixed"])
             with np.load(output / "cluster_assignments.npz") as a:
                 labels, counts = a["labels"], a["train_counts"]
@@ -140,12 +151,42 @@ class ProductSelectionTests(unittest.TestCase):
                 cluster_counts = np.array([counts[labels == g].sum() for g in range(2)])
                 np.testing.assert_allclose(prior["frequencies"].numpy(), cluster_counts / cluster_counts.sum())
                 np.testing.assert_array_equal(prior["code_to_cluster"].numpy(), a["code_to_cluster"])
-            pi, means = prior["frequencies"].numpy(), prior["means"].numpy()
-            np.testing.assert_allclose((pi[:, None] * means).sum(0), 0, atol=1e-6)
-            self.assertAlmostEqual(float((pi[:, None] * means**2).sum() / 2), 1., places=5)
-            with self.assertRaisesRegex(ValueError, "product-cluster prior"):
-                Model_GMVAE_LLM(1, prior["d_numerical"], prior["num_categories"], 2,
-                                llm_prior_path=prior_dir / "product_cluster_prior.pt")
+            # 평점 경로와 같은 정규화: 군집마다 같은 비중으로 중심화, 열별 불편분산 평균 = 1
+            means = prior["means"].numpy()
+            np.testing.assert_allclose(means.mean(0), 0, atol=1e-6)
+            self.assertAlmostEqual(float(means.var(0, ddof=1).mean()), 1., places=5)
+            np.testing.assert_allclose(means, (raw - raw.mean(0)) / np.sqrt(raw.var(0, ddof=1).mean()), atol=1e-5)
+            # gmvae_llm이 제품 군집 사전분포를 그대로 받는다: 코드 → 군집, π 고정, σ = 0.25
+            torch.manual_seed(0)
+            model = Model_GMVAE_LLM(1, prior["d_numerical"], prior["num_categories"], 2,
+                                    llm_prior_path=prior_dir / "product_cluster_prior.pt")
+            self.assertEqual(model.n_components, 2)
+            self.assertEqual(model.prior_type, "product_cluster")
+            np.testing.assert_array_equal(model.code_to_component.numpy(), prior["code_to_cluster"].numpy())
+            self.assertFalse(model.py_logits.requires_grad)
+            self.assertNotIn("code_to_component", model.state_dict())
+            np.testing.assert_allclose(model.py_logits.softmax(-1).detach().numpy(),
+                                       prior["frequencies"].numpy(), atol=1e-6)
+            mu_y, logvar_y = model.component_params()
+            token = prior["product_token_index"]
+            d = prior["d_token"]
+            np.testing.assert_allclose(mu_y.view(2, -1, d)[:, token].detach().numpy(), prior["means"].numpy())
+            np.testing.assert_allclose(logvar_y.view(2, -1, d)[:, token].exp().sqrt().detach().numpy(), .25, atol=1e-6)
+            with np.load(selection / "prepared/train.npz") as train:
+                x_num = torch.tensor(train["x_num"], dtype=torch.float32)
+                x_cat = torch.tensor(train["x_cat"], dtype=torch.long)
+            _, _, _, mu_z, logvar_z = model(x_num, x_cat)
+            qy = model.posterior_y(mu_z)
+            expected = prior["code_to_cluster"][x_cat[:, prior["column"]]]
+            np.testing.assert_array_equal(qy.argmax(1).numpy(), expected.numpy())
+            np.testing.assert_allclose(qy.sum(1).detach().numpy(), 1.)
+            model.kl(mu_z, logvar_z).backward()
+            self.assertIsNone(model.py_logits.grad)
+            first_code = int(x_cat[0, prior["column"]])
+            z = model.sample_z(4, y=first_code)
+            self.assertEqual(tuple(z.shape), (4, model.n_latent_tokens, d))
+            with self.assertRaises(ValueError):
+                model.sample_z(1, y=0)
             with self.assertRaises(FileExistsError):
                 finalize_product_prior(selection, output, prior_dir)
             for bad in [0., -1., float('nan'), float('inf')]:

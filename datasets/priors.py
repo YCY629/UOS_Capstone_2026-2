@@ -546,15 +546,14 @@ def write_product_clustering_report(output_dir):
     (output / "report.html").write_text("".join(parts), encoding="utf-8")
 
 
-def finalize_product_prior(selection_dir, clustering_dir, output_dir, variance=0.25):
-    """Save the uniform product-cluster prior using an explicit, separate schema."""
+def finalize_product_prior(selection_dir, clustering_dir, output_dir, sigma=0.25):
     import torch
     from modules.llm_prior import build_product_cluster_prior
 
     output = Path(output_dir)
     if output.exists():
         raise FileExistsError(f"Use a new product prior directory: {output}")
-    prior = build_product_cluster_prior(selection_dir, clustering_dir, variance)
+    prior = build_product_cluster_prior(selection_dir, clustering_dir, sigma)
     means = prior["means"].numpy()
     weights = prior["frequencies"].numpy()
     summary = dict(prior_type=prior["prior_type"], schema_version=prior["schema_version"],
@@ -565,8 +564,8 @@ def finalize_product_prior(selection_dir, clustering_dir, output_dir, variance=0
                    mixture_weighting=prior["mixture_weighting"], train_only=True,
                    normalization_method=prior["normalization"]["method"],
                    normalization_scale=prior["normalization"]["scale"],
-                   mixture_mean_norm=float(np.linalg.norm((weights[:, None] * means).sum(0))),
-                   weighted_center_mean_square=float((weights[:, None] * means ** 2).sum() / prior["d_token"]),
+                   center_mean_norm=float(np.linalg.norm(means.mean(0))),
+                   center_mean_column_variance=float(means.var(0, ddof=1).mean()),
                    original_noise_products=prior["source_original_noise_products"],
                    mock_embeddings=prior["mock_embeddings"],
                    usable_for_training=not prior["mock_embeddings"],
@@ -605,8 +604,8 @@ def rating_main():
                         help="Within-segment percentages in rating order 1 2 3 4 5")
     parser.add_argument("--embeddings-dir")
     parser.add_argument("--clustering-dir", help="build-product-prior: frozen cluster-products output")
-    parser.add_argument("--prior-variance", type=float, default=0.25,
-                        help="build-product-prior: common latent variance, not standard deviation")
+    parser.add_argument("--prior-sigma", type=float, default=0.25,
+                        help="build-product-prior: common latent standard deviation (rating path와 같은 σ; 분산 = σ²)")
     parser.add_argument("--output-dir")
     args = parser.parse_args()
     selection = Path(args.selection_dir).resolve()
@@ -614,7 +613,7 @@ def rating_main():
         if not args.clustering_dir or not args.output_dir:
             parser.error("build-product-prior requires --clustering-dir and --output-dir")
         print(json.dumps(finalize_product_prior(selection, args.clustering_dir, args.output_dir,
-                                                args.prior_variance), indent=2, ensure_ascii=False))
+                                                args.prior_sigma), indent=2, ensure_ascii=False))
         return
     if args.mode == "cluster-products":
         if not args.embeddings_dir or not args.output_dir:
