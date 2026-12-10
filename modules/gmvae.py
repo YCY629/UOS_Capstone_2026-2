@@ -1,18 +1,14 @@
 """
-모델 ②: GMVAE
-  Encoder  x → Tokenizer (변수 하나 = 토큰 하나) → Transformer → (μ, log σ²)
-  Decoder  z → Transformer → Reconstructor → 연속 변수 (μ, log σ²), 범주별 점수
-  사전분포  p(z) = Σ_y π_y N(μ_y, diag σ_y²),  y = 1, ..., G   (z: [CLS]를 뺀 토큰들을 펼친 벡터)
-  q(y|x)    인코더 출력의 [CLS] 토큰 → 선형층 → softmax         ([CLS]는 행 전체를 요약하는 자리)
-  디코더    p(x|z): 연속 변수 N(μ(z), σ²(z)), 범주 변수 softmax
-  생성      y ~ p(y) → z ~ N(μ_y, σ_y²) → x ~ p(x|z)
+GMVAE with an FT-Transformer encoder/decoder and a Gaussian mixture prior
+p(z) = sum_y pi_y N(mu_y, diag sigma_y^2), where z flattens all tokens except [CLS].
+q(y|x) is a softmax over a linear layer on the encoder [CLS] token.
+Tokenizer, MultiheadAttention, Transformer and Reconstructor are adapted from TabSyn.
 
 Reference:
 [1] Kingma & Welling (2014), Auto-Encoding Variational Bayes
 [2] Dilokthanakul et al. (2016), Deep Unsupervised Clustering with Gaussian Mixture Variational Autoencoders
-[3] Gorishniy et al. (2021), Revisiting Deep Learning Models for Tabular Data (FT-Transformer: Tokenizer, Transformer)
-
-코드 출처: Tokenizer, MultiheadAttention, Transformer, Reconstructor는 https://github.com/amazon-science/tabsyn (Apache-2.0)의 코드를 수정해 사용
+[3] Gorishniy et al. (2021), Revisiting Deep Learning Models for Tabular Data
+[4] https://github.com/amazon-science/tabsyn/blob/main/tabsyn/vae/model.py
 """
 #%%
 import math
@@ -24,7 +20,6 @@ import torch.nn.functional as F
 from torch import Tensor
 #%%
 class Tokenizer(nn.Module):
-    """[CLS] + 연속 변수 (값 × 가중치 벡터) + 범주 변수 (임베딩) → [B, 1 + 연속 수 + 범주 수, d_token]"""
     def __init__(self, d_numerical, categories, d_token, bias):
         super().__init__()
         d_bias = d_numerical + len(categories)
@@ -208,8 +203,6 @@ class Transformer(nn.Module):
         return x
 
 class Reconstructor(nn.Module):
-    """디코더 출력 토큰 → 연속 변수의 평균·log σ² / 범주별 점수(logit)
-    연속 변수는 Gaussian 디코더 p(x|z) = N(μ(z), σ²(z)) (Kingma & Welling, 2014)"""
     def __init__(self, d_numerical, categories, d_token):
         super(Reconstructor, self).__init__()
 
@@ -217,9 +210,9 @@ class Reconstructor(nn.Module):
         self.categories = categories
         self.d_token = d_token
 
-        self.weight = nn.Parameter(Tensor(d_numerical, d_token))           # 평균 μ
+        self.weight = nn.Parameter(Tensor(d_numerical, d_token))           # mean
         nn.init.xavier_uniform_(self.weight, gain=1 / math.sqrt(2))
-        self.weight_logvar = nn.Parameter(Tensor(d_numerical, d_token))    # log σ²
+        self.weight_logvar = nn.Parameter(Tensor(d_numerical, d_token))    # log variance
         nn.init.xavier_uniform_(self.weight_logvar, gain=1 / math.sqrt(2))
         self.cat_recons = nn.ModuleList()
 
@@ -234,7 +227,7 @@ class Reconstructor(nn.Module):
 
         recon_x_num = torch.mul(h_num, self.weight.unsqueeze(0)).sum(-1)
         recon_x_logvar = torch.mul(h_num, self.weight_logvar.unsqueeze(0)).sum(-1)
-        # log σ²를 [-4, 4]로 제한: 정수형 변수(log1p 후에도 이산값)에서 σ → 0으로 붕괴해 NLL이 발산하는 것을 막음
+        # Clamp to keep the NLL finite on discrete-valued (integer) features
         recon_x_logvar = recon_x_logvar.clamp(-4.0, 4.0)
         recon_x_cat = []
 
@@ -245,7 +238,6 @@ class Reconstructor(nn.Module):
 
 
 class Encoder(nn.Module):
-    """인코더 q(z|x): 행 → 토큰 → Transformer → 토큰별 (μ, log σ²)  [B, 1 + 변수 수, d_token]"""
     def __init__(self, d_numerical, categories, num_layers, d_token, n_head = 1, factor = 32, bias = True):
         super(Encoder, self).__init__()
 
@@ -261,7 +253,6 @@ class Encoder(nn.Module):
         return mu_z, logvar_z
 
 class Decoder(nn.Module):
-    """디코더 p(x|z): z → Transformer → 연속 변수의 (μ, log σ²), 범주별 점수(logit)"""
     def __init__(self, d_numerical, categories, num_layers, d_token, n_head = 1, factor = 32):
         super(Decoder, self).__init__()
 
@@ -282,15 +273,15 @@ class Model_GMVAE(nn.Module):
         self.encoder = Encoder(d_numerical, categories, num_layers, d_token, n_head = n_head, factor = factor, bias = bias)
         self.decoder = Decoder(d_numerical, categories, num_layers, d_token, n_head = n_head, factor = factor)
         self.d_token = d_token
-        self.n_latent_tokens = d_numerical + len(categories)       # [CLS] 제외
+        self.n_latent_tokens = d_numerical + len(categories)       # excludes [CLS]
 
-        # 혼합정규 사전분포
-        d_z = self.n_latent_tokens * d_token                       # 펼친 z의 차원
+        # Gaussian mixture prior
+        d_z = self.n_latent_tokens * d_token
         self.n_components = n_components
-        self.fc_qy = nn.Linear(d_token, n_components)              # q(y|x)
-        self.mu_y = nn.Parameter(torch.randn(n_components, d_z))   # 성분별 평균
-        self.logvar_y = nn.Parameter(torch.zeros(n_components, d_z))   # 성분별 log 분산
-        self.py_logits = nn.Parameter(torch.zeros(n_components))   # 성분 비율 p(y) (학습)
+        self.fc_qy = nn.Linear(d_token, n_components)
+        self.mu_y = nn.Parameter(torch.randn(n_components, d_z))
+        self.logvar_y = nn.Parameter(torch.zeros(n_components, d_z))
+        self.py_logits = nn.Parameter(torch.zeros(n_components))
 
     def reparameterize(self, mu, logvar):
         std = torch.exp(0.5 * logvar)
@@ -298,46 +289,41 @@ class Model_GMVAE(nn.Module):
         return mu + eps * std
 
     def forward(self, x_num, x_cat):
-        mu_z, logvar_z = self.encoder(x_num, x_cat)                 # 인코더 q(z|x)
+        mu_z, logvar_z = self.encoder(x_num, x_cat)
         z = self.reparameterize(mu_z, logvar_z)
-        recon_x_num, recon_x_logvar, recon_x_cat = self.decoder(z[:, 1:])   # 디코더 p(x|z). [CLS]는 쓰지 않는다
+        recon_x_num, recon_x_logvar, recon_x_cat = self.decoder(z[:, 1:])
 
         return recon_x_num, recon_x_logvar, recon_x_cat, mu_z, logvar_z
 
-    """ 사전분포 p(z): 혼합정규 """
     def q_y(self, mu_z):
-        """성분 소속확률 q(y|x)  [B, G]"""
         return F.softmax(self.fc_qy(mu_z[:, 0]), dim = -1)
 
     def kl(self, mu_z, logvar_z):
-        """Σ_y q(y|x) KL(q(z|x) || N(μ_y, σ_y²)) + KL(q(y|x) || p(y)). 행별 값의 배치 평균"""
+        """sum_y q(y|x) KL(q(z|x) || N(mu_y, sigma_y^2)) + KL(q(y|x) || p(y))"""
         qy = self.q_y(mu_z)
-        mu, logvar = mu_z[:, 1:].flatten(1), logvar_z[:, 1:].flatten(1)      # [B, d_z]
+        mu, logvar = mu_z[:, 1:].flatten(1), logvar_z[:, 1:].flatten(1)
 
         kl_zy = 0.5 * (self.logvar_y[None] - logvar[:, None] - 1
                        + (logvar.exp()[:, None] + (mu[:, None] - self.mu_y[None]) ** 2)
-                       / self.logvar_y.exp()[None]).sum(dim = -1)            # [B, G]
+                       / self.logvar_y.exp()[None]).sum(dim = -1)
         log_py = F.log_softmax(self.py_logits, dim = -1)
-        kl_y = (qy * (torch.log(qy + 1e-10) - log_py[None])).sum(dim = 1)   # [B]
+        kl_y = (qy * (torch.log(qy + 1e-10) - log_py[None])).sum(dim = 1)
 
         return ((qy * kl_zy).sum(dim = 1) + kl_y).mean()
 
     def sample_z(self, n):
-        """y ~ p(y) → z ~ N(μ_y, σ_y²)  [n, 토큰 수, d_token]"""
         y = torch.multinomial(F.softmax(self.py_logits, dim = -1), n, replacement = True)
         z = self.mu_y[y] + torch.exp(0.5 * self.logvar_y[y]) * torch.randn_like(self.mu_y[y])
         return z.view(n, self.n_latent_tokens, self.d_token)
 
     @torch.no_grad()
     def sample(self, n, batch_size = 2048):
-        """z ~ p(z) → x ~ p(x|z): 연속은 N(μ, σ²)에서, 범주는 확률분포에서 샘플링"""
         nums, cats = [], []
         for i in range(0, n, batch_size):
             z = self.sample_z(min(batch_size, n - i))
             x_num, x_logvar, x_cat = self.decoder(z)
             nums.append((x_num + torch.exp(0.5 * x_logvar) * torch.randn_like(x_num)).cpu())
-            # 범주는 디코더가 준 확률분포 p(x|z)에서 뽑는다 (argmax를 쓰면 희귀 범주가 생성되지 않음)
-            # 코드 0(unknown)은 학습 데이터에 없는 자리이므로 후보에서 뺀다 (0번 칸 제외 후 +1, gaussian_vae와 같음)
+            # Sample categories from p(x|z), excluding code 0 (unknown)
             cats.append(torch.stack([torch.multinomial(F.softmax(l[:, 1:], dim = -1), 1).squeeze(1) + 1
                                      for l in x_cat], dim = 1).cpu())
         return torch.cat(nums), torch.cat(cats)
