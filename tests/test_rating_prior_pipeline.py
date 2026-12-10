@@ -217,6 +217,27 @@ class ProductSelectionTests(unittest.TestCase):
         path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
         return path, records
 
+    def test_all_products_keeps_every_eligible_product_and_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, records = self.write_reviews(Path(directory))
+            reviews, products, report = select_product_reviews(path, len(records), None)
+            self.assertTrue(report["all_products"])
+            self.assertEqual(report["n_products"], report["eligible_products"])
+            self.assertEqual(len(products), 6)
+            self.assertNotIn("empty", [p["parent_asin"] for p in products])
+            # 중복 1건과 제품명이 빈 1건만 빠지고 나머지 리뷰는 모두 남음
+            self.assertEqual(len(reviews), len(records) - 2)
+            self.assertEqual([p["product_index"] for p in products], list(range(6)))
+            # 정수 개수를 고르는 기존 방식은 그대로
+            _, few, _ = select_product_reviews(path, len(records), 3)
+            self.assertEqual(len(few), 3)
+            prepared = Path(directory) / "selection"
+            result = prepare_product_selection(path, prepared, len(records), None)
+            self.assertTrue(result["all_products"])
+            meta = json.loads((prepared / "prepared/metadata.json").read_text())
+            self.assertTrue(meta["config"]["all_products"])
+            self.assertEqual(meta["config"]["n_products"], 6)
+
     def test_review_first_selection_is_reproducible_and_retains_in_pool_reviews(self):
         with tempfile.TemporaryDirectory() as directory:
             path, records = self.write_reviews(Path(directory))

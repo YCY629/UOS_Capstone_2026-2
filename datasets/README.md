@@ -488,6 +488,20 @@ processor = joblib.load(root + "preprocessor.joblib")
 python -m datasets prior select-products --input-path merged/data.jsonl --sample-size 30000 --n-products 2000 --seed 42 --selection-dir datasets/data/product_sample_30000_products2000_seed42
 ```
 
+**표본 안의 제품 전부 사용 (`--all-products`)**: 제품 2,000개를 뽑지 않고, 30,000건 안에서
+제품명이 있는 고유 제품을 모두 남깁니다(무작위 선택 없음, `--n-products`는 무시).
+같은 제품의 리뷰는 제품명이 같으므로 임베딩은 리뷰 30,000건이 아니라 **고유 제품당 한 번**입니다.
+완전히 같은 중복 리뷰와 제품명이 없는 리뷰만 빠지고 나머지 리뷰는 모두 학습 데이터로 남습니다.
+`selection.json`과 `prepared/metadata.json`에 `all_products: true`와 실제 제품 수(`n_products`)가 기록됩니다.
+
+```bash
+python -m datasets prior select-products --input-path merged/data.jsonl --sample-size 30000 --all-products --seed 42 --selection-dir datasets/data/product_sample_30000_allproducts_seed42
+```
+
+현재 seed 42 표본 기준 고유 제품은 약 17,500개(74%가 리뷰 1건)입니다. 리뷰 1건 제품은 Train에만
+들어가므로 Validation/Test는 리뷰 2건 이상 제품에서만 나옵니다. 제품 수가 2,000개보다 훨씬 많으므로
+`cluster-products`의 `--min-cluster-size`는 결과(`clustering.json`의 군집 수·미배정 비율)를 보고 조정하세요.
+
 선정 폴더가 이미 있으면 덮어쓰지 않습니다. 출력은 다음과 같습니다.
 
 - `selected_reviews.jsonl`: 선정된 제품의 리뷰, 원본 `review_row_id`, 초기 표본 위치.

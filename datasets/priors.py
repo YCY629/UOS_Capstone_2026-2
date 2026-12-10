@@ -156,8 +156,11 @@ def select_product_reviews(path, sample_size=30000, n_products=2000, seed=42):
     All retained reviews come from the initial reservoir, never a second scan for
     additional reviews of the chosen products. Products are sampled without a
     review-count threshold or cap. Original review IDs survive both selections.
+    n_products=None keeps every eligible product in the pool (no product sampling):
+    each distinct parent_asin with a product title is embedded once.
     """
-    for name, value in (("sample_size", sample_size), ("n_products", n_products)):
+    checks = [("sample_size", sample_size)] + ([] if n_products is None else [("n_products", n_products)])
+    for name, value in checks:
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise ValueError(f"{name} must be a positive integer")
     pool = list(iter_reviews(path, sample_size, seed))
@@ -185,10 +188,14 @@ def select_product_reviews(path, sample_size=30000, n_products=2000, seed=42):
                 raise ValueError(f"Conflicting product titles for {key}")
             titles[key] = title
     candidates = sorted(titles)
-    if n_products > len(candidates):
-        raise ValueError(f"Requested {n_products} products, found {len(candidates)} eligible products")
-    order = np.random.default_rng(seed).permutation(len(candidates))[:n_products]
-    chosen = sorted(candidates[i] for i in order)
+    all_products = n_products is None
+    if all_products:
+        chosen = candidates                                   # 표본 안의 제품 전부 (무작위 선택 없음)
+    else:
+        if n_products > len(candidates):
+            raise ValueError(f"Requested {n_products} products, found {len(candidates)} eligible products")
+        order = np.random.default_rng(seed).permutation(len(candidates))[:n_products]
+        chosen = sorted(candidates[i] for i in order)
     chosen_set = set(chosen)
     reviews = [row for row in unique if row.get("parent_asin") in chosen_set]
     counts = {key: 0 for key in chosen}
@@ -196,8 +203,10 @@ def select_product_reviews(path, sample_size=30000, n_products=2000, seed=42):
         counts[row["parent_asin"]] += 1
     products = [dict(product_index=i, parent_asin=key, product_title=titles[key],
                      sampled_review_count=counts[key]) for i, key in enumerate(chosen)]
-    report = dict(sampling_design="review reservoir -> uniform distinct products -> in-pool reviews",
-                  sample_size=sample_size, n_products=n_products, seed=seed,
+    report = dict(sampling_design=("review reservoir -> all eligible distinct products -> in-pool reviews"
+                                   if all_products else
+                                   "review reservoir -> uniform distinct products -> in-pool reviews"),
+                  sample_size=sample_size, n_products=len(chosen), all_products=all_products, seed=seed,
                   initial_unique_products=len({row.get("parent_asin") for _, row in pool
                                                if isinstance(row.get("parent_asin"), str)}),
                   eligible_products=len(candidates), exact_duplicate_rows_removed=duplicates,
@@ -231,7 +240,8 @@ def prepare_product_selection(path, selection_dir, sample_size=30000, n_products
                   integer_features=list(CONTINUOUS), log_features=list(CONTINUOUS),
                   classification_target="rating", split_strategy="product_stratified",
                   group_column="parent_asin", test_size=.2, validation_size=.1, seed=seed,
-                  sample_size=sample_size, n_products=n_products, input_path=str(path))
+                  sample_size=sample_size, n_products=report["selected_products"],
+                  all_products=report["all_products"], input_path=str(path))
     prepared = preprocess_data(frame, config)
     product_column = prepared.preprocessor.categorical.index("parent_asin")
     if any((getattr(prepared, name)["x_cat"][:, product_column] == 0).any()
@@ -569,7 +579,8 @@ def finalize_product_prior(selection_dir, clustering_dir, output_dir, sigma=0.25
                    original_noise_products=prior["source_original_noise_products"],
                    mock_embeddings=prior["mock_embeddings"],
                    usable_for_training=not prior["mock_embeddings"],
-                   model_connection="pending product-code-to-cluster model support",
+                   model_connection="modules.gmvae_llm.Model_GMVAE_LLM (hybrid_llm 포함): "
+                                    "product code -> code_to_cluster -> fixed cluster component",
                    compatible_with_legacy_rating_model=False, gmvae_trained=False,
                    clusters_summary=[dict(cluster=g, products=int(prior["cluster_product_counts"][g]),
                                           train_reviews=int(prior["cluster_train_counts"][g]),
@@ -596,6 +607,8 @@ def rating_main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--n-products", type=int, default=2000,
                         help="select-products: uniformly select this many products from the review sample")
+    parser.add_argument("--all-products", action="store_true",
+                        help="select-products: keep every product in the review sample (ignores --n-products)")
     parser.add_argument("--pca-dim", type=int, default=32)
     parser.add_argument("--min-cluster-size", type=int, default=50)
     parser.add_argument("--min-samples", type=int, default=10)
@@ -626,7 +639,8 @@ def rating_main():
         return
     if args.mode == "select-products":
         print(json.dumps(prepare_product_selection(_resolve_path(args.input_path), selection,
-                                                   args.sample_size, args.n_products, args.seed), indent=2))
+                                                   args.sample_size, None if args.all_products else args.n_products,
+                                                   args.seed), indent=2))
         return
     if args.mode == "select":
         if not args.percentages:
