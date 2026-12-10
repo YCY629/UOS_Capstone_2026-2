@@ -43,6 +43,9 @@ class Model_GMVAE_LLM(Model_GMVAE):
     def __init__(self, num_layers, d_numerical, categories, d_token, n_head = 1, factor = 32, bias = True,
                  llm_prior_path = DEFAULT_PRIOR):
         prior = load_llm_prior(llm_prior_path)
+        if prior.get("prior_type") == "product_cluster":
+            raise ValueError("This product-cluster prior requires product-code-to-cluster model support; "
+                             "the existing rating/category model cannot load it directly")
         if prior["d_token"] != d_token:
             raise ValueError(f"LLM 사전분포의 d_token({prior['d_token']})과 모델 d_token({d_token})이 다릅니다")
         if prior["d_numerical"] != d_numerical or list(prior["num_categories"]) != list(categories):

@@ -283,6 +283,115 @@ def build_variable_prior(selection_dir, embeddings_dir, prepared_dir, variable =
     }
 
 
+def build_product_cluster_prior(selection_dir, clustering_dir, variance=0.25):
+    """Fixed uniform product centroids and Train-frequency mixture weights.
+
+    This is a separate schema from the legacy rating/category prior. All cluster
+    assignments (including reassigned noise) are frozen; no embedding/PCA/HDBSCAN
+    refit occurs. A single translation/scalar preserves relative center geometry.
+    """
+    import json
+    import joblib
+    from datasets.priors import digest
+    from datasets.raw_data import _records
+
+    if isinstance(variance, (bool, np.bool_)) or not math.isfinite(variance) or variance <= 0:
+        raise ValueError("Product prior variance must be finite and positive")
+    selection, clustering = Path(selection_dir), Path(clustering_dir)
+    prepared = selection / "prepared"
+    source = json.loads((clustering / "clustering.json").read_text(encoding="utf-8"))
+    selection_report = json.loads((selection / "selection.json").read_text(encoding="utf-8"))
+    products_path = selection / "products.jsonl"
+    if (digest(products_path) != source["products_sha256"] or
+            source["products_sha256"] != selection_report["products_sha256"] or
+            digest(prepared / "train.npz") != source["train_split_sha256"]):
+        raise ValueError("Clustering belongs to a different product selection or Train split")
+    products = list(_records(products_path))
+    product_ids = [p["parent_asin"] for p in products]
+    n, G, d = len(products), int(source["clusters"]), int(source["pca_dim"])
+    if n != source["products"] or len(set(product_ids)) != n or G < 2:
+        raise ValueError("A product prior requires unique products and at least two clusters")
+    with np.load(clustering / "pca_products.npz", allow_pickle=False) as data:
+        if data["product_ids"].tolist() != product_ids:
+            raise ValueError("PCA products and selected products are not aligned")
+        U = data["vectors"].astype(np.float64)
+    with np.load(clustering / "cluster_assignments.npz", allow_pickle=False) as data:
+        if data["product_ids"].tolist() != product_ids:
+            raise ValueError("Cluster products and selected products are not aligned")
+        labels = data["labels"].copy()
+        saved_mapping = data["code_to_cluster"].copy()
+        saved_train_counts = data["train_counts"].copy()
+        saved_centers = data["final_unweighted_centers"].copy()
+    if (U.shape != (n, d) or not np.isfinite(U).all() or labels.shape != (n,) or
+            not np.issubdtype(labels.dtype, np.integer) or
+            set(labels.tolist()) != set(range(G))):
+        raise ValueError("Invalid PCA vectors or final cluster assignments")
+    metadata = json.loads((prepared / "metadata.json").read_text(encoding="utf-8"))
+    processor = joblib.load(prepared / "preprocessor.joblib")
+    column = processor.categorical.index("parent_asin")
+    vocabulary = list(processor.category_values["parent_asin"])
+    if (set(vocabulary) != set(product_ids) or len(vocabulary) != n or
+            list(metadata["categorical_features"]) != processor.categorical or
+            list(metadata["num_categories"]) != processor.num_categories or
+            metadata["num_continuous_features"] != len(processor.continuous)):
+        raise ValueError("Product prior schema differs from the prepared training schema")
+    with np.load(prepared / "train.npz", allow_pickle=False) as train:
+        codes = train["x_cat"][:, column]
+        if (codes <= 0).any() or (codes > n).any():
+            raise ValueError("Invalid product code in Train")
+        by_code = np.bincount(codes, minlength=n + 1)[1:]
+    count_of = dict(zip(vocabulary, by_code.tolist()))
+    counts = np.array([count_of[key] for key in product_ids], dtype=np.int64)
+    if ((counts < 1).any() or not np.array_equal(counts, saved_train_counts) or
+            counts.tolist() != [p["train_review_count"] for p in products]):
+        raise ValueError("Clustering Train review counts no longer match the selected products")
+    group_of = dict(zip(product_ids, labels.tolist()))
+    mapping = np.array([-1] + [group_of[key] for key in vocabulary], dtype=np.int64)
+    if not np.array_equal(mapping, saved_mapping):
+        raise ValueError("Product-code-to-cluster mapping differs from the frozen clustering")
+
+    # Products contribute equally WITHIN each centroid, including reassigned ones.
+    raw_means = np.stack([U[labels == g].mean(0) for g in range(G)])
+    if saved_centers.shape != raw_means.shape or not np.allclose(saved_centers, raw_means, atol=1e-6):
+        raise ValueError("Saved cluster centroids differ from the final product assignments")
+    product_counts = np.bincount(labels, minlength=G)
+    train_counts = np.array([counts[labels == g].sum() for g in range(G)], dtype=np.int64)
+    frequencies = train_counts / train_counts.sum()
+    offset = (frequencies[:, None] * raw_means).sum(0)
+    scale2 = float((frequencies[:, None] * (raw_means - offset) ** 2).sum() / d)
+    if not math.isfinite(scale2) or scale2 <= 1e-12:
+        raise ValueError("Cluster centers have degenerate geometry; common scaling is undefined")
+    scale = math.sqrt(scale2)
+    means = (raw_means - offset) / scale
+    if (not np.isfinite(means).all() or
+            not np.allclose((frequencies[:, None] * means).sum(0), 0, atol=1e-8) or
+            not np.isclose((frequencies[:, None] * means ** 2).sum() / d, 1.)):
+        raise RuntimeError("Product prior normalization failed")
+    return dict(
+        prior_type="product_cluster", schema_version=1, center_weighting="uniform",
+        variable="parent_asin", column=column, product_values=[str(v) for v in vocabulary],
+        categorical_features=list(processor.categorical),
+        num_categories=list(processor.num_categories), d_numerical=len(processor.continuous),
+        d_token=d, n_components=G, product_token_index=len(processor.continuous) + column,
+        cluster_ids=list(range(G)), means=torch.tensor(means, dtype=torch.float32),
+        raw_means=torch.tensor(raw_means, dtype=torch.float32),
+        variance=float(variance), std=math.sqrt(variance), log_variance=math.log(variance),
+        frequencies=torch.tensor(frequencies, dtype=torch.float32),
+        mixture_weighting="train_review_count", centers_fixed=True, variance_fixed=True,
+        mixture_weights_fixed=True, code_to_cluster=torch.tensor(mapping, dtype=torch.long),
+        cluster_product_counts=torch.tensor(product_counts, dtype=torch.long),
+        cluster_train_counts=torch.tensor(train_counts, dtype=torch.long),
+        normalization=dict(method="mixture-centered; scalar weighted RMS per latent dimension",
+                           offset=torch.tensor(offset, dtype=torch.float32), scale=scale),
+        train_only=True, mock_embeddings=bool(source["mock_embeddings"]),
+        source_original_noise_products=int(source["original_noise_products"]),
+        provenance=dict(products_sha256=source["products_sha256"],
+                        train_split_sha256=source["train_split_sha256"],
+                        clustering_sha256=digest(clustering / "clustering.json"),
+                        assignments_sha256=digest(clustering / "cluster_assignments.npz"),
+                        pca_products_sha256=digest(clustering / "pca_products.npz")))
+
+
 def main():
     import argparse
     import json

@@ -464,7 +464,7 @@ processor = joblib.load(root + "preprocessor.joblib")
 | 선정 함수 | `select_reviews()` | `select_product_reviews()` |
 | 임베딩 단위 | 선정 리뷰 | 제품 ID당 제품명 한 번 |
 | 준비 결과 | rating별 선택·사전분포 | 제품 목록·선정 리뷰·학습 배열 |
-| 학습용 prior | `build_variable_prior(variable="rating")` | 제품 코드→군집 연결을 포함하는 별도 구현 예정 |
+| 학습용 prior | `build_variable_prior(variable="rating")` | `build_product_cluster_prior()`로 별도 생성; 제품 군집 모델 연결은 후속 단계 |
 
 - `CategoryPCAPrior`, 기존 `build_variable_prior()`와
   `Model_GMVAE_LLM`의 평점 경로를 보존합니다.
@@ -513,13 +513,74 @@ python -m datasets embed --input-path datasets/data/product_sample_30000_product
 
 임베딩 `source_positions`와 `row_positions`는 `products.jsonl`의 `product_index`에
 대응하며 리뷰 ID가 아닙니다. `parent_asin`은 제품 파일로 연결합니다.
-군집화·제품 코드→군집 매핑·GMVAE 사전분포 연결은 후속 단계이며, 기존 rating
-사전분포 생성 함수에 이 제품 임베딩을 바로 넣지 않습니다.
+PCA·군집화·제품 코드→군집 매핑은 아래 `cluster-products` 명령으로 준비합니다.
+제품 군집 사전분포는 아래 `build-product-prior` 명령으로 구성합니다. GMVAE 모델
+연결은 후속 단계이며, 기존 rating 사전분포 생성 함수에 이 제품 임베딩을 바로 넣지 않습니다.
 
 기본 VAE/GMVAE 학습은 기존 `main.py`에서 `--skip-prepare`와 위 `prepared/`를
 `--output-dir`로 지정해 사용할 수 있습니다. 실험별 `--checkpoint-dir`도 따로
 지정하세요. 기존 `inference.py`는 기본 prepared 경로를 사용하므로 이 실험의
 생성·평가를 연결할 때 해당 경로를 전달하도록 수정해야 합니다.
+
+# 제품명 임베딩의 PCA·HDBSCAN·미배정 처리
+
+기존 평점 경로와 독립적인 명령입니다. 저장된 제품명 임베딩을 읽으며 모델 다운로드나
+LLM 재추론은 하지 않습니다.
+
+```powershell
+python -m datasets prior cluster-products --selection-dir datasets/data/product_sample_30000_products2000_seed42 --embeddings-dir datasets/data/product_sample_30000_products2000_seed42/embeddings --output-dir datasets/data/product_sample_30000_products2000_seed42/clustering_pca32_hdbscan50_10 --pca-dim 32 --min-cluster-size 50 --min-samples 10 --report
+```
+
+- 제품 목록 해시·임베딩 입력·행 순서·전처리기 제품 코드·Train 리뷰 수를 검사합니다.
+- 고유 Train 제품마다 동일 비중으로 PCA를 적합합니다. Full SVD를 사용하고 whitening은
+  하지 않습니다. PCA 차원과 군집 개수는 서로 다른 값입니다.
+- `sklearn.cluster.HDBSCAN`의 Euclidean 거리, EOM, epsilon 0을 사용합니다.
+- 최초 군집의 **단순 평균 중심**을 구한 뒤 미배정 제품을 가장 가까운 중심에 한 번에
+  배정합니다. 재배정 도중 중심을 갱신하거나 리뷰 수로 배정 가중치를 주지 않습니다.
+- 원래 군집은 0부터 시작하며 미배정은 -1입니다. 제품 코드→군집 연결표의 코드 0은
+  unknown이므로 -1로 남깁니다. 알려진 제품은 모두 최종 군집을 갖습니다.
+- 최초 미배정 표시와 소속 강도를 보존합니다. 재배정은 의미적 소속이 확실하다는
+  판단이 아닙니다. 이 최종 배정은 이후 단순 평균·가중 평균 prior가 공통으로 사용합니다.
+- 기존 출력 폴더를 덮어쓰지 않습니다. 군집이 하나도 발견되지 않으면 재배정하지 않고
+  오류를 반환합니다. `--report`는 matplotlib를 사용해 PNG·HTML을 추가합니다.
+
+출력은 `pca_products.npz`, `pca.joblib`, `hdbscan.joblib`,
+`cluster_assignments.npz`, `product_clusters.jsonl`, `clustering.json`입니다.
+`--report` 사용 시 `cluster_results.png`와 전체 제품을 펼쳐 볼 수 있는 `report.html`도
+저장합니다. 이 단계는 사전분포 정규화·분산 할당·GMVAE 학습을 실행하지 않습니다.
+
+# 단순 평균 중심의 제품 군집 사전분포
+
+확정된 군집과 미배정 재배정 결과를 유지한 채, 각 군집의 PCA 제품 벡터를
+제품당 동일 비중으로 평균합니다. 임베딩·PCA·군집화를 다시 실행하지 않습니다.
+
+```powershell
+python -m datasets prior build-product-prior --selection-dir datasets/data/product_sample_30000_products2000_seed42 --clustering-dir datasets/data/product_sample_30000_products2000_seed42/clustering_pca32_hdbscan50_10 --output-dir datasets/data/product_sample_30000_products2000_seed42/prior_uniform_var025 --prior-variance 0.25
+```
+
+`modules/llm_prior.py`의 별도 함수 `build_product_cluster_prior()`를 사용하며 기존
+`CategoryPCAPrior`와 `build_variable_prior()`의 평점 동작·기본값을 유지합니다.
+
+- 군집 중심은 해당 군집의 모든 제품(재배정 제품 포함)의 **단순 평균**입니다.
+- 혼합비 π는 해당 군집의 Train 리뷰 수 / 전체 Train 리뷰 수로 계산해 고정합니다.
+- 좌표 크기 조정은 중심 전체에 적용하는 공통 이동·스칼라 나눗셈입니다.
+  `b = Σ π_g c_g`, `s² = Σ π_g ||c_g-b||² / d`, `μ_g = (c_g-b)/s`를 사용합니다.
+  이는 군집 내 리뷰 수 가중 평균이나 PCA whitening이 아닙니다.
+- 제품 토큰의 공통 **분산은 0.25, 표준편차는 0.5**입니다. 중심·분산·혼합비는 고정하고
+  다른 변수 토큰의 사전분포는 이후 모델에서 학습하도록 설정을 저장합니다.
+- 제품 목록·Train 배열·고정 군집 연결표를 검증하고, 중심이 모두 같아 크기 조정이
+  정의되지 않으면 오류로 종료합니다. 기존 출력 폴더는 덮어쓰지 않습니다.
+
+출력은 `product_cluster_prior.pt`, `prior_parameters.npz`, `prior_summary.json`입니다.
+PT에는 0부터 시작하는 군집 순서의 `means [G,d]`, `frequencies [G]`, 명시적인
+`variance`/`std`, `code_to_cluster [제품 수+1]`와 전처리기 제품 코드 순서를 저장합니다.
+제품 코드 0은 unknown이므로 연결표에서 -1입니다.
+
+이 파일은 **평점 prior와 다른 스키마**입니다. 기존 `Model_GMVAE_LLM`은 범주 하나를
+성분 하나에 연결하므로 이 파일을 직접 넣으면 명시적으로 오류를 반환합니다.
+다음 단계에서 제품 코드→군집 연결과 고정 혼합비를 지원하는 모델 경로를 추가해야 하며,
+이 명령은 GMVAE 학습·리뷰 데이터 생성을 수행하지 않습니다. 가짜 임베딩으로 만든
+검증용 결과에는 `mock_embeddings=true`, `usable_for_training=false`를 기록합니다.
 
 # Rating별 일부 리뷰로 사전분포 만들기
 
