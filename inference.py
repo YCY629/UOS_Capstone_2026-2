@@ -80,9 +80,13 @@ def save_synthetic_eval_inputs(train_data, test_data, synthetic_data, model_name
     # synthetic_eval_runner.py가 데이터마다 다른 변수 구성(예: 제품 실험의 parent_asin)을 알 수 있도록 기록
     preprocessor = load_preprocessor(prepared_dir)
     target = "rating" if "rating" in preprocessor.categorical else preprocessor.categorical[0]
+    # 문자열 범주의 전체 목록 (--eval-max-rows로 Train을 줄여도 Test·Synthetic의 범주를 모두 인코딩하기 위함)
+    category_values = {col: sorted(map(str, preprocessor.category_values[col]))
+                       for col in preprocessor.categorical
+                       if all(isinstance(v, str) for v in preprocessor.category_values[col])}
     (output_dir / "features.json").write_text(json.dumps(
         {"continuous_features": preprocessor.continuous, "categorical_features": preprocessor.categorical,
-         "target": target}, ensure_ascii=False, indent=2), encoding="utf-8")
+         "target": target, "category_values": category_values}, ensure_ascii=False, indent=2), encoding="utf-8")
     return output_dir
 
 

@@ -360,7 +360,7 @@ def reassign_cluster_noise(vectors, labels):
 
 
 def cluster_product_embeddings(selection_dir, embeddings_dir, output_dir,
-                               pca_dim=32, min_cluster_size=50, min_samples=10):
+                               pca_dim=32, min_cluster_size=50, min_samples=1):
     """Train-product PCA/HDBSCAN and fixed noise reassignment; no prior/model fit."""
     import joblib
     import sklearn
@@ -611,7 +611,7 @@ def rating_main():
                         help="select-products: keep every product in the review sample (ignores --n-products)")
     parser.add_argument("--pca-dim", type=int, default=32)
     parser.add_argument("--min-cluster-size", type=int, default=50)
-    parser.add_argument("--min-samples", type=int, default=10)
+    parser.add_argument("--min-samples", type=int, default=1)
     parser.add_argument("--report", action="store_true", help="cluster-products: also write a PNG and HTML report")
     parser.add_argument("--percentages", type=float, nargs=5, metavar="PERCENT",
                         help="Within-segment percentages in rating order 1 2 3 4 5")

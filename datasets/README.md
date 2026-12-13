@@ -501,6 +501,17 @@ python -m datasets prior select-products --input-path merged/data.jsonl --sample
 현재 seed 42 표본 기준 고유 제품은 약 17,500개(74%가 리뷰 1건)입니다. 리뷰 1건 제품은 Train에만
 들어가므로 Validation/Test는 리뷰 2건 이상 제품에서만 나옵니다. 제품 수가 2,000개보다 훨씬 많으므로
 `cluster-products`의 `--min-cluster-size`는 결과(`clustering.json`의 군집 수·미배정 비율)를 보고 조정하세요.
+현재 기본값은 `--min-cluster-size 50 --min-samples 1`입니다. seed 42 전체 제품(17,563개)에서 train 제품 임베딩만으로
+5개 설정을 비교해 최초 미배정 비율이 가장 낮은 설정을 골랐습니다(모델 결과를 보기 전에 결정).
+
+| min_cluster_size | min_samples | 군집 수 | 최초 미배정 | 최대 군집의 Train 리뷰 비중 |
+|---|---|---|---|---|
+| 50 | 10 | 41 | 63.3% | 12.0% |
+| 50 | 5 | 44 | 57.1% | 9.6% |
+| **50** | **1** | **53** | **49.1%** | **6.3%** |
+| 30 | 5 | 64 | 58.1% | 8.7% |
+| 20 | 5 | 84 | 57.5% | 6.9% |
+| 15 | 3 | 112 | 52.8% | 4.6% |
 
 선정 폴더가 이미 있으면 덮어쓰지 않습니다. 출력은 다음과 같습니다.
 
@@ -543,7 +554,7 @@ PCA·군집화·제품 코드→군집 매핑은 아래 `cluster-products` 명�
 LLM 재추론은 하지 않습니다.
 
 ```powershell
-python -m datasets prior cluster-products --selection-dir datasets/data/product_sample_30000_products2000_seed42 --embeddings-dir datasets/data/product_sample_30000_products2000_seed42/embeddings --output-dir datasets/data/product_sample_30000_products2000_seed42/clustering_pca32_hdbscan50_10 --pca-dim 32 --min-cluster-size 50 --min-samples 10 --report
+python -m datasets prior cluster-products --selection-dir datasets/data/product_sample_30000_products2000_seed42 --embeddings-dir datasets/data/product_sample_30000_products2000_seed42/embeddings --output-dir datasets/data/product_sample_30000_products2000_seed42/clustering_pca32_hdbscan50_1 --pca-dim 32 --min-cluster-size 50 --min-samples 1 --report
 ```
 
 - 제품 목록 해시·임베딩 입력·행 순서·전처리기 제품 코드·Train 리뷰 수를 검사합니다.
@@ -570,7 +581,7 @@ python -m datasets prior cluster-products --selection-dir datasets/data/product_
 제품당 동일 비중으로 평균합니다. 임베딩·PCA·군집화를 다시 실행하지 않습니다.
 
 ```powershell
-python -m datasets prior build-product-prior --selection-dir datasets/data/product_sample_30000_products2000_seed42 --clustering-dir datasets/data/product_sample_30000_products2000_seed42/clustering_pca32_hdbscan50_10 --output-dir datasets/data/product_sample_30000_products2000_seed42/prior_uniform_sigma025 --prior-sigma 0.25
+python -m datasets prior build-product-prior --selection-dir datasets/data/product_sample_30000_products2000_seed42 --clustering-dir datasets/data/product_sample_30000_products2000_seed42/clustering_pca32_hdbscan50_1 --output-dir datasets/data/product_sample_30000_products2000_seed42/prior_uniform_sigma025 --prior-sigma 0.25
 ```
 
 `modules/llm_prior.py`의 별도 함수 `build_product_cluster_prior()`를 사용하며 기존

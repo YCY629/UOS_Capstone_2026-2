@@ -17,7 +17,9 @@ if features_path.is_file():
     continuous_features = features["continuous_features"]
     categorical_features = features["categorical_features"]
     target = features.get("target", "rating")
+    category_values = features.get("category_values", {})
 else:
+    category_values = {}
     continuous_features = ["helpful_vote", "review_length", "title_length", "image_count"]
     categorical_features = ["rating", "verified_purchase", "review_year", "review_month", "product_category"]
     target = "rating"
@@ -27,7 +29,9 @@ else:
 for col in categorical_features:
     if pd.api.types.is_numeric_dtype(train[col]) or pd.api.types.is_bool_dtype(train[col]):
         continue                                    # 이미 숫자(rating, 연·월)이거나 True/False인 열은 그대로
-    category_mapping = {value: code for code, value in enumerate(sorted(train[col].dropna().unique()))}
+    # 전체 범주 목록이 있으면 사용 (표본 평가에서 Train 표본에 없는 제품도 인코딩), 없으면 Train 범주
+    values = category_values.get(col) or sorted(train[col].dropna().unique())
+    category_mapping = {value: code for code, value in enumerate(values)}
     for df in (train, test, synthetic):
         df[col] = df[col].map(category_mapping)
         if df[col].isna().any():
